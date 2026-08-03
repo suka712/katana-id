@@ -155,6 +155,7 @@ func (h *Handler) VerifyOTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx := context.Background()
 
+	// fuck it we getting a jobb
 	otpRow, err := h.Queries.GetOTPByEmail(ctx, req.Email)
 	if errors.Is(err, pgx.ErrNoRows) {
 		util.WriteJSON(w, http.StatusUnauthorized, util.ErrorResponse{Error: "Invalid or expired OTP"})
