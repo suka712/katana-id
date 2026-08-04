@@ -13,7 +13,6 @@ type contextKey string
 
 const EmailKey contextKey = "email"
 
-// RequireAuth validates the session cookie and injects the user's email into ctx.
 func (h *Handler) RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie("session")
