@@ -103,6 +103,9 @@ const BentoCard = ({
       className
     )}
   >
+    {/* Top inset silver gradient line */}
+    <div className="absolute top-0 inset-x-0 h-px bg-linear-to-r from-transparent via-zinc-400/50 to-transparent pointer-events-none" />
+
     <div className="relative z-10 flex flex-col justify-between h-full space-y-4">
       <div>
         <div className="w-10 h-10 rounded-2xl bg-zinc-800/50 flex items-center justify-center text-zinc-300 group-hover:text-white transition-colors mb-5">

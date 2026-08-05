@@ -25,13 +25,13 @@ const STEPS = [
 
 export const Process = () => {
   return (
-    <MaxWidthWrapper className="flex flex-col justify-center items-center pt-16 md:pt-24 relative z-10">
+    <MaxWidthWrapper className="flex flex-col justify-center items-center pt-24 md:pt-32 relative z-10">
       {/* Headline */}
       <AnimationContainer delay={0.1}>
         <p className="text-center text-3xl md:text-5xl leading-tight font-heading text-white mt-6">
           Finding a name used to take days{" "}
           <br />
-          <span className="bg-linear-to-br from-white via-zinc-300 to-zinc-500 bg-clip-text text-transparent">
+          <span className="bg-linear-to-r from-violet-400 via-indigo-400 to-cyan-400 bg-clip-text text-transparent">
             now it takes minutes.
           </span>
         </p>

@@ -17,7 +17,7 @@ export const SideScroll = () => {
   );
 
   return (
-    <AnimationContainer delay={0.3} className="flex flex-col items-center justify-center w-full pt-14 overflow-hidden">
+    <AnimationContainer delay={0.3} className="flex flex-col items-center justify-center w-full pt-20 md:pt-28 overflow-hidden">
       {/* Ticker Row 1 */}
       <div className="relative overflow-hidden py-1.5 w-full max-w-7xl">
         <div className="absolute left-0 top-0 bottom-0 w-24 bg-gradient-to-r from-zinc-950 to-transparent z-10 pointer-events-none" />
