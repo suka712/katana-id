@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import MagicBadge from "@/components/ui/magic-badge";
 import Footer from "@/components/landing-page/Footer";
 import NavBar from "@/components/landing-page/NavBar";
-import { Comparison } from "@/components/landing-page/Comparison";
+import { Process } from "@/components/landing-page/Process";
 import { SideScroll } from "@/components/landing-page/SideScroll";
 import { QueryInput } from "@/components/ui/QueryInput";
 
@@ -29,7 +29,7 @@ const LandingPage = () => {
 
         <h1 className="font-heading text-4xl sm:text-6xl md:text-7xl leading-[1.08] text-center mt-6 max-w-4xl tracking-tight text-white">
           Find the perfect name for your next project.{" "}
-          <span className="italic font-serif font-normal text-zinc-300">
+          <span className="bg-linear-to-br from-white via-zinc-300 to-zinc-500 bg-clip-text text-transparent">
             Everywhere.
           </span>
         </h1>
@@ -48,20 +48,19 @@ const LandingPage = () => {
       <SideScroll />
 
       {/* ----------------------------------Features section---------------------------------- */}
-      <MaxWidthWrapper className="pt-28 md:pt-36 relative z-10">
+      <MaxWidthWrapper id="features" className="pt-28 md:pt-36 relative z-10">
         <AnimationContainer delay={0.1}>
           <div className="flex flex-col w-full items-center justify-center py-4">
             <MagicBadge title="Features" />
             <h2 className="text-center text-3xl md:text-5xl leading-tight font-heading text-white mt-6">
               Everything you need to{" "}
-              <span className="italic font-serif font-normal text-zinc-300">
+              <span className="bg-linear-to-br from-white via-zinc-300 to-zinc-500 bg-clip-text text-transparent">
                 name your brand
               </span>
               .
             </h2>
             <p className="text-sm md:text-base mt-4 text-center text-zinc-400 max-w-lg leading-relaxed">
-              Check availability across domains, package registries, social
-              platforms, and search engines — all at once.
+              One search. Every platform, covered.
             </p>
           </div>
         </AnimationContainer>
@@ -75,8 +74,8 @@ const LandingPage = () => {
         </AnimationContainer>
       </MaxWidthWrapper>
 
-      {/* ----------------------------------Comparison---------------------------------- */}
-      <Comparison />
+      {/* ----------------------------------Process---------------------------------- */}
+      <Process />
 
       {/* ----------------------------------CTA Section---------------------------------- */}
       <MaxWidthWrapper className="mt-28 md:mt-36 pb-24 relative z-10">
