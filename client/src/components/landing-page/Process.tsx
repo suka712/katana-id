@@ -31,7 +31,7 @@ export const Process = () => {
         <p className="text-center text-3xl md:text-5xl leading-tight font-heading text-white mt-6">
           Finding a name used to take days{" "}
           <br />
-          <span className="bg-linear-to-r from-violet-400 via-indigo-400 to-cyan-400 bg-clip-text text-transparent">
+          <span className="italic font-serif bg-linear-to-br from-white via-zinc-300 to-zinc-500 bg-clip-text text-transparent">
             now it takes minutes.
           </span>
         </p>

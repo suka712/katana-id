@@ -5,8 +5,8 @@ import { useScrollNavbar } from "@/hooks/useScrollNavbar";
 import { useAuth } from "@/lib/auth";
 import { ContactDialog } from "./ContactDialog";
 import { NavigationMenu, NavigationMenuContent, NavigationMenuItem, NavigationMenuLink, NavigationMenuList, NavigationMenuTrigger } from "../ui/navigation-menu";
-import Logo from "../Logo";
 import { Button } from "../ui/button";
+import logo from "/logo.svg";
 
 const NavBar = () => {
   const navigate = useNavigate();
@@ -26,7 +26,7 @@ const NavBar = () => {
       >
         {/* Brand Logo & Name */}
         <div className="flex items-center gap-3 cursor-pointer group" onClick={() => navigate("/")}>
-          <Logo />
+          <img src={logo} className="p-0.5 hover:bg-accent/90 rounded-md transition-all" />
           <span className="font-heading text-xl font-bold tracking-tight text-white group-hover:text-zinc-300 transition-colors">
             KatanaID
           </span>

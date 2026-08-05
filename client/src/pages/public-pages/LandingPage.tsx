@@ -25,7 +25,7 @@ const LandingPage = () => {
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[300px] bg-gradient-to-b from-zinc-800/20 via-zinc-900/10 to-transparent pointer-events-none blur-3xl" />
         <h1 className="font-heading text-4xl sm:text-6xl md:text-7xl leading-[1.08] text-center mt-6 max-w-4xl tracking-tight text-white">
           Find the perfect name for your next project.{" "}
-          <span className="bg-linear-to-r from-violet-400 via-indigo-400 to-cyan-400 bg-clip-text text-transparent">
+          <span className="italic font-serif bg-linear-to-br from-white via-zinc-300 to-zinc-500 bg-clip-text text-transparent">
             Everywhere.
           </span>
         </h1>
@@ -49,7 +49,7 @@ const LandingPage = () => {
           <div className="flex flex-col w-full items-center justify-center py-4">
             <h2 className="text-center text-3xl md:text-5xl leading-tight font-heading text-white mt-6">
               Everything you need to{" "}
-              <span className="bg-linear-to-r from-violet-400 via-indigo-400 to-cyan-400 bg-clip-text text-transparent">
+              <span className="italic font-serif bg-linear-to-br from-white via-zinc-300 to-zinc-500 bg-clip-text text-transparent">
                 name your brand
               </span>
               .

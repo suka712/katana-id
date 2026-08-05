@@ -3,8 +3,8 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowLeftIcon, CheckIcon, XIcon, AlertTriangleIcon } from "lucide-react";
 import { axiosInstance } from "@/lib/axios";
-import Logo from "@/components/Logo";
 import { QueryInput } from "@/components/ui/QueryInput";
+import logo from "/logo.svg";
 
 // ─── Platform definitions ─────────────────────────────────────────────────────
 
@@ -178,7 +178,7 @@ export default function ResultPage() {
               <ArrowLeftIcon className="w-4 h-4" />
             </Link>
             <div className="flex items-center gap-2 opacity-60 hover:opacity-100 transition-opacity">
-              <Logo />
+              <img src={logo} className="p-0.5 hover:bg-accent/90 rounded-md transition-all" />
               <span className="text-sm font-medium">KatanaID</span>
             </div>
           </div>

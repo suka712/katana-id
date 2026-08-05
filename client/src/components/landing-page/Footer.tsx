@@ -1,5 +1,5 @@
 import AnimationContainer from "@/components/ui/animation-container";
-import Logo from "../Logo";
+import logo from "/logo.svg";
 
 const Footer = () => {
   return (
@@ -8,7 +8,7 @@ const Footer = () => {
         <AnimationContainer delay={0.1}>
           <div className="flex flex-col items-start justify-start md:max-w-xs">
             <div className="flex items-center gap-2.5">
-              <Logo />
+              <img src={logo} className="p-0.5 hover:bg-accent/90 rounded-md transition-all" />
               <span className="font-heading text-xl font-bold tracking-tight text-white">
                 KatanaID
               </span>
