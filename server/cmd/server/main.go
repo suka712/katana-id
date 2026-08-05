@@ -32,11 +32,11 @@ func main() {
 	}
 	defer pool.Close()
 
-	if err := db.RunMigrations(os.Getenv(env.DatabaseURL)); err != nil {
+	if err := db.RunMigrations(env.DatabaseURL); err != nil {
 		log.Fatal("Failed to run migration: ", err)
 	}
 
-	email := resend.NewClient(os.Getenv(env.ResendAPIKey))
+	email := resend.NewClient(env.ResendAPIKey)
 	auth := &auth.Handler{Queries: queries, EmailClient: email}
 
 	// checkHandler := &check.Handler{
@@ -67,7 +67,7 @@ func main() {
 	// })
 
 	port := os.Getenv("PORT")
-	log.Print("🍊 Server is starting on port ", port)
+	log.Printf("🍊 Server is starting on port %s", port)
 	if err := http.ListenAndServe(":"+port, r); err != nil {
 		log.Fatal(err)
 	}
