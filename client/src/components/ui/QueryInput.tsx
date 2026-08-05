@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Loader2Icon } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/httputils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 

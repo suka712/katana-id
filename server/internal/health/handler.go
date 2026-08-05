@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/trnahnh/katana-id/util"
+	"github.com/trnahnh/katana-id/internal/httputil"
 )
 
 type HealthResponse struct {
@@ -13,7 +13,7 @@ type HealthResponse struct {
 }
 
 func Health(w http.ResponseWriter, r *http.Request) {
-	util.WriteJSON(w, 200, HealthResponse{
+	httputil.WriteJSON(w, 200, HealthResponse{
 		Status: "ok",
 		Time:   time.Now().Format(time.RFC3339),
 	})

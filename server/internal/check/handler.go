@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/trnahnh/katana-id/util"
+	"github.com/trnahnh/katana-id/internal/httputil"
 )
 
 type Handler struct {
@@ -36,13 +36,13 @@ type checkResponse struct {
 func (h *Handler) Check(w http.ResponseWriter, r *http.Request) {
 	var req checkRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Query) == "" {
-		util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: "query is required"})
+		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorResponse{Error: "query is required"})
 		return
 	}
 
 	name := extractName(req.Query)
 	if name == "" {
-		util.WriteJSON(w, http.StatusBadRequest, util.ErrorResponse{Error: "could not extract a name — try 'my app called X'"})
+		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorResponse{Error: "could not extract a name — try 'my app called X'"})
 		return
 	}
 
@@ -66,7 +66,7 @@ func (h *Handler) Check(w http.ResponseWriter, r *http.Request) {
 		h.Store.Delete(id)
 	}()
 
-	util.WriteJSON(w, http.StatusCreated, checkResponse{
+	httputil.WriteJSON(w, http.StatusCreated, checkResponse{
 		ID:    id,
 		Names: []string{name},
 		Total: len(checkers),
