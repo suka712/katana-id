@@ -1,141 +1,135 @@
-import AnimationContainer from "@/components/ui/animation-container"
-import Logo from "../Logo"
+import AnimationContainer from "@/components/ui/animation-container";
+import Logo from "../Logo";
 
 const Footer = () => {
-    return (
-        <footer className="flex flex-col relative items-center justify-center border-t border-white/8 pt-16 pb-8 md:pb-0 px-6 lg:px-8 w-full max-w mx-auto lg:pt-32 bg-[radial-gradient(35%_180px_at_50%_0%,oklch(65%_0.22_268/0.08),transparent)]">
-
-            <div className="absolute top-0 left-1/2 right-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-1.5 bg-foreground rounded-full"></div>
-
-            <div className="grid gap-8 xl:grid-cols-3 xl:gap-8 w-full px-4 max-w-6xl">
-
-                <AnimationContainer delay={0.1}>
-                    <div className="flex flex-col items-start justify-start md:max-w-50">
-                        <div className="flex items-start">
-                            <Logo />
-                        </div>
-                        <p className="mt-4 text-foreground/80 text-sm">
-                            KatanaID by <a href="https://github.com/trnahnh" className="font-semibold hover:underline">Anh Tran</a>
-                            {" "}&{" "}
-                            <a href="https://github.com/suka712" className="font-semibold hover:underline">Khiem Nguyen</a>
-                        </p>
-                    </div>
-                </AnimationContainer>
-
-                <div className="grid-cols-2 gap-8 grid mt-16 xl:col-span-2 xl:mt-0">
-                    <div className="md:grid md:grid-cols-2 md:gap-8">
-                        <AnimationContainer delay={0.2}>
-                            <div>
-                                <h3 className="text-base font-medium text-foreground">
-                                    Product
-                                </h3>
-                                <ul className="mt-4 text-sm text-muted-foreground">
-                                    <li className="mt-2">
-                                        <a href="" className="hover:text-foreground transition-all duration-300">
-                                            Features
-                                        </a>
-                                    </li>
-                                    <li className="mt-2">
-                                        <a href="" className="hover:text-foreground transition-all duration-300">
-                                            Pricing
-                                        </a>
-                                    </li>
-                                    <li className="mt-2">
-                                        <a href="" className="hover:text-foreground transition-all duration-300">
-                                            Testimonials
-                                        </a>
-                                    </li>
-                                    <li className="mt-2">
-                                        <a href="" className="hover:text-foreground transition-all duration-300">
-                                            Integration
-                                        </a>
-                                    </li>
-                                </ul>
-                            </div>
-                        </AnimationContainer>
-                        <AnimationContainer delay={0.3}>
-                            <div className="mt-10 md:mt-0 flex flex-col">
-                                <h3 className="text-base font-medium text-foreground">
-                                    Platforms
-                                </h3>
-                                <ul className="mt-4 text-sm text-muted-foreground">
-                                    <li>
-                                        <a href="" className="hover:text-foreground transition-all duration-300">
-                                            GitHub
-                                        </a>
-                                    </li>
-                                    <li className="mt-2">
-                                        <a href="" className="hover:text-foreground transition-all duration-300">
-                                            npm
-                                        </a>
-                                    </li>
-                                    <li className="mt-2">
-                                        <a href="" className="hover:text-foreground transition-all duration-300">
-                                            Social Media
-                                        </a>
-                                    </li>
-                                </ul>
-                            </div>
-                        </AnimationContainer>
-                    </div>
-                    <div className="md:grid md:grid-cols-2 md:gap-8">
-                        <AnimationContainer delay={0.4}>
-                            <div>
-                                <h3 className="text-base font-medium text-foreground">
-                                    Resources
-                                </h3>
-                                <ul className="mt-4 text-sm text-muted-foreground">
-                                    <li className="mt-2">
-                                        <a href="/resources/blog" className="hover:text-foreground transition-all duration-300">
-                                            Blog
-                                        </a>
-                                    </li>
-                                    <li className="mt-2">
-                                        <a href="/resources/help" className="hover:text-foreground transition-all duration-300">
-                                            Support
-                                        </a>
-                                    </li>
-                                </ul>
-                            </div>
-                        </AnimationContainer>
-                        <AnimationContainer delay={0.5}>
-                            <div className="mt-10 md:mt-0 flex flex-col">
-                                <h3 className="text-base font-medium text-foreground">
-                                    Company
-                                </h3>
-                                <ul className="mt-4 text-sm text-muted-foreground">
-                                    <li>
-                                        <a href="" className="hover:text-foreground transition-all duration-300">
-                                            About Us
-                                        </a>
-                                    </li>
-                                    <li className="mt-2">
-                                        <a href="/privacy" className="hover:text-foreground transition-all duration-300">
-                                            Privacy Policy
-                                        </a>
-                                    </li>
-                                    <li className="mt-2">
-                                        <a href="/terms" className="hover:text-foreground transition-all duration-300">
-                                            Terms & Conditions
-                                        </a>
-                                    </li>
-                                </ul>
-                            </div>
-                        </AnimationContainer>
-                    </div>
-                </div>
-
+  return (
+    <footer className="flex flex-col relative items-center justify-center pt-20 pb-16 px-6 lg:px-8 w-full mx-auto bg-zinc-950">
+      <div className="grid gap-10 xl:grid-cols-3 xl:gap-8 w-full px-4 max-w-6xl">
+        <AnimationContainer delay={0.1}>
+          <div className="flex flex-col items-start justify-start md:max-w-xs">
+            <div className="flex items-center gap-2.5">
+              <Logo />
+              <span className="font-heading text-xl font-bold tracking-tight text-white">
+                KatanaID
+              </span>
             </div>
+            <p className="mt-4 text-zinc-400 text-sm leading-relaxed">
+              KatanaID by{" "}
+              <a
+                href="https://github.com/trnahnh"
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-zinc-200 hover:text-white underline underline-offset-4 transition-colors"
+              >
+                Anh Tran
+              </a>{" "}
+              &{" "}
+              <a
+                href="https://github.com/suka712"
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-zinc-200 hover:text-white underline underline-offset-4 transition-colors"
+              >
+                Khiem Nguyen
+              </a>
+            </p>
+          </div>
+        </AnimationContainer>
 
-            <div className="my-5 border-t border-border/40 pt-4 md:pt-8 md:flex md:items-center md:justify-between w-full max-w-6xl px-4">
-                <AnimationContainer delay={0.6}>
-                    <p className="text-sm text-muted-foreground mt-8 md:mt-0">
-                        &copy; {new Date().getFullYear()} KatanaID. All rights reserved.
-                    </p>
-                </AnimationContainer>
-            </div>
-        </footer>
-    )
-}
+        <div className="grid grid-cols-2 gap-8 mt-8 xl:col-span-2 xl:mt-0">
+          <div className="grid grid-cols-2 gap-8">
+            <AnimationContainer delay={0.2}>
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200 font-mono">
+                  Product
+                </h3>
+                <ul className="mt-4 space-y-2.5 text-sm text-zinc-400">
+                  <li>
+                    <a href="#features" className="hover:text-white transition-colors">
+                      Features
+                    </a>
+                  </li>
+                  <li>
+                    <a href="/signin" className="hover:text-white transition-colors">
+                      Get Started
+                    </a>
+                  </li>
+                </ul>
+              </div>
+            </AnimationContainer>
 
-export default Footer
+            <AnimationContainer delay={0.3}>
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200 font-mono">
+                  Platforms
+                </h3>
+                <ul className="mt-4 space-y-2.5 text-sm text-zinc-400">
+                  <li>
+                    <a href="https://github.com" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
+                      GitHub
+                    </a>
+                  </li>
+                  <li>
+                    <a href="https://npmjs.com" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
+                      npm
+                    </a>
+                  </li>
+                  <li>
+                    <a href="https://x.com" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
+                      Social Media
+                    </a>
+                  </li>
+                </ul>
+              </div>
+            </AnimationContainer>
+          </div>
+
+          <div className="grid grid-cols-2 gap-8">
+            <AnimationContainer delay={0.4}>
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200 font-mono">
+                  Resources
+                </h3>
+                <ul className="mt-4 space-y-2.5 text-sm text-zinc-400">
+                  <li>
+                    <a href="https://docs.katanaid.com/" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
+                      Docs
+                    </a>
+                  </li>
+                  <li>
+                    <a href="https://docs.katanaid.com/" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
+                      Support
+                    </a>
+                  </li>
+                </ul>
+              </div>
+            </AnimationContainer>
+
+            <AnimationContainer delay={0.5}>
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200 font-mono">
+                  Company
+                </h3>
+                <ul className="mt-4 space-y-2.5 text-sm text-zinc-400">
+                  <li>
+                    <a href="/" className="hover:text-white transition-colors">
+                      KatanaID
+                    </a>
+                  </li>
+                </ul>
+              </div>
+            </AnimationContainer>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-16 pt-6 flex items-center justify-between w-full max-w-6xl px-4 text-xs text-zinc-500 font-mono">
+        <AnimationContainer delay={0.6} className="flex flex-col sm:flex-row items-center justify-between w-full gap-4">
+          <p>&copy; {new Date().getFullYear()} KatanaID. All rights reserved.</p>
+        </AnimationContainer>
+      </div>
+    </footer>
+  );
+};
+
+export default Footer;

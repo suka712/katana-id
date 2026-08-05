@@ -3,28 +3,28 @@ import AnimationContainer from "../ui/animation-container";
 export const SideScroll = () => {
   const TickerItem = ({ name, available }: { name: string; available: boolean }) => (
     <div
-      className={`flex items-center gap-1.5 rounded-full border px-6 py-1.5 shrink-0 backdrop-blur-sm transition-all ${
+      className={`flex items-center gap-2 rounded-full border px-4 py-1.5 shrink-0 backdrop-blur-md transition-colors cursor-default ${
         available
-          ? "border-cyan-500/20 bg-cyan-500/5 shadow-[0_0_12px_-4px_oklch(80%_0.15_200/0.4)]"
-          : "border-white/8 bg-white/3"
+          ? "border-zinc-700/80 bg-zinc-900/90 text-zinc-200"
+          : "border-zinc-800/60 bg-zinc-950/40 text-zinc-500"
       }`}
     >
-      <span className={`text-md font-semibold ${available ? "text-cyan-400" : "text-red-400/70"}`}>
+      <span className={`text-xs font-semibold ${available ? "text-zinc-100" : "text-zinc-500"}`}>
         {available ? "✓" : "✗"}
       </span>
-      <span className="text-xs text-foreground/70 whitespace-nowrap">{name}</span>
+      <span className="text-xs font-medium whitespace-nowrap">{name}</span>
     </div>
   );
 
   return (
-    <AnimationContainer delay={0.50} className="flex flex-col items-center justify-center w-full pt-20">
-      {/* First row */}
-      <div className="relative mt-14 overflow-hidden py-2 w-8/12">
-        <div className="absolute left-0 top-0 bottom-0 w-24 bg-linear-to-r from-background to-transparent z-10 pointer-events-none" />
-        <div className="absolute right-0 top-0 bottom-0 w-24 bg-linear-to-l from-background to-transparent z-10 pointer-events-none" />
-        <div className="flex animate-[scroll_50s_linear_infinite] w-max gap-3">
+    <AnimationContainer delay={0.3} className="flex flex-col items-center justify-center w-full pt-14 overflow-hidden">
+      {/* Ticker Row 1 */}
+      <div className="relative overflow-hidden py-1.5 w-full max-w-7xl">
+        <div className="absolute left-0 top-0 bottom-0 w-24 bg-gradient-to-r from-zinc-950 to-transparent z-10 pointer-events-none" />
+        <div className="absolute right-0 top-0 bottom-0 w-24 bg-gradient-to-l from-zinc-950 to-transparent z-10 pointer-events-none" />
+        <div className="flex animate-[scroll_45s_linear_infinite] hover:[animation-play-state:paused] w-max gap-2.5">
           {[...Array(2)].map((_, dupeIdx) => (
-            <div key={dupeIdx} className="flex gap-3 shrink-0">
+            <div key={dupeIdx} className="flex gap-2.5 shrink-0">
               <TickerItem name="Tinder for petshop owners" available />
               <TickerItem name="AI powered Voicenote" available />
               <TickerItem name="Agentic LifeOS for Mobile" available />
@@ -42,13 +42,13 @@ export const SideScroll = () => {
         </div>
       </div>
 
-      {/* Second row */}
-      <div className="relative overflow-hidden w-9/12 py-2">
-        <div className="absolute left-0 top-0 bottom-0 w-24 bg-linear-to-r from-background to-transparent z-10 pointer-events-none" />
-        <div className="absolute right-0 top-0 bottom-0 w-24 bg-linear-to-l from-background to-transparent z-10 pointer-events-none" />
-        <div className="flex animate-[scroll_50s_linear_infinite] w-max gap-3">
+      {/* Ticker Row 2 */}
+      <div className="relative overflow-hidden py-1.5 w-full max-w-6xl mt-1">
+        <div className="absolute left-0 top-0 bottom-0 w-24 bg-gradient-to-r from-zinc-950 to-transparent z-10 pointer-events-none" />
+        <div className="absolute right-0 top-0 bottom-0 w-24 bg-gradient-to-l from-zinc-950 to-transparent z-10 pointer-events-none" />
+        <div className="flex animate-[scroll_55s_linear_infinite_reverse] hover:[animation-play-state:paused] w-max gap-2.5">
           {[...Array(2)].map((_, dupeIdx) => (
-            <div key={dupeIdx} className="flex gap-3 shrink-0">
+            <div key={dupeIdx} className="flex gap-2.5 shrink-0">
               <TickerItem name="ruffle.com" available />
               <TickerItem name="awwmatch.com" available />
               <TickerItem name="@ruffle" available={false} />
@@ -66,13 +66,13 @@ export const SideScroll = () => {
         </div>
       </div>
 
-      {/* Third row */}
-      <div className="relative overflow-hidden w-11/12 py-2">
-        <div className="absolute left-0 top-0 bottom-0 w-24 bg-linear-to-r from-background to-transparent z-10 pointer-events-none" />
-        <div className="absolute right-0 top-0 bottom-0 w-24 bg-linear-to-l from-background to-transparent z-10 pointer-events-none" />
-        <div className="flex animate-[scroll_55s_linear_infinite] w-max gap-3">
+      {/* Ticker Row 3 */}
+      <div className="relative overflow-hidden py-1.5 w-full max-w-5xl mt-1">
+        <div className="absolute left-0 top-0 bottom-0 w-24 bg-gradient-to-r from-zinc-950 to-transparent z-10 pointer-events-none" />
+        <div className="absolute right-0 top-0 bottom-0 w-24 bg-gradient-to-l from-zinc-950 to-transparent z-10 pointer-events-none" />
+        <div className="flex animate-[scroll_50s_linear_infinite] hover:[animation-play-state:paused] w-max gap-2.5">
           {[...Array(2)].map((_, dupeIdx) => (
-            <div key={dupeIdx} className="flex gap-3 shrink-0">
+            <div key={dupeIdx} className="flex gap-2.5 shrink-0">
               <TickerItem name="ParrotHint" available />
               <TickerItem name="Caphene" available />
               <TickerItem name="KagiHomes" available={false} />
@@ -90,5 +90,5 @@ export const SideScroll = () => {
         </div>
       </div>
     </AnimationContainer>
-  )
-}
+  );
+};

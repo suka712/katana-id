@@ -1,5 +1,4 @@
 import { useState } from "react";
-
 import { Menu, X, Globe } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useScrollNavbar } from "@/hooks/useScrollNavbar";
@@ -16,57 +15,63 @@ const NavBar = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-50 backdrop-blur-xs bg-background/70">
+    <header className="sticky top-0 z-50 transition-all duration-300">
+      {/* Translucent backdrop without bottom border */}
+      <div className="absolute inset-0 bg-zinc-950/80 backdrop-blur-md pointer-events-none" />
+
       <nav
-        className={`flex items-center mx-auto max-w-7xl px-4 py-4 transition-opacity duration-500 ${
-          showNavbar ? "opacity-100" : "opacity-0 pointer-events-none"
+        className={`relative flex items-center justify-between mx-auto max-w-7xl px-6 py-3.5 transition-all duration-500 ${
+          showNavbar ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-2 pointer-events-none"
         }`}
       >
-        {/* Logo */}
-        <div className="flex flex-1 justify-start gap-4">
+        {/* Brand Logo & Name */}
+        <div className="flex items-center gap-3 cursor-pointer group" onClick={() => navigate("/")}>
           <Logo />
-          <button
-            onClick={() => navigate("/")}
-            className="text-xl"
-          >
+          <span className="font-heading text-xl font-bold tracking-tight text-white group-hover:text-zinc-300 transition-colors">
             KatanaID
-          </button>
+          </span>
         </div>
 
-        {/* Desktop navigation */}
-        <div className="hidden lg:flex flex-3 gap-2 justify-center">
-          <div>
-            <Button variant="secondary" className="rounded-l-3xl rounded-r-none border border-white/8">Development</Button>
-            <Button variant="secondary" className="rounded-none border-y border-white/8">Donate</Button>
-            <Button variant="secondary" className="rounded-l-none rounded-r-md border border-white/8">Support</Button>
-          </div>
-          <div>
-            <Button variant="secondary" className="rounded-l-md rounded-r-none border border-white/8" asChild>
-              <a href="https://docs.katanaid.com/">Docs</a>
+        {/* Desktop Navigation Links */}
+        <div className="hidden lg:flex items-center gap-1 bg-zinc-900/60 border border-zinc-800 rounded-full px-2 py-1 backdrop-blur-md">
+          <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60">
+            Development
+          </Button>
+          <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60">
+            Donate
+          </Button>
+          <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60">
+            Support
+          </Button>
+          <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60" asChild>
+            <a href="https://docs.katanaid.com/" target="_blank" rel="noreferrer">
+              Docs
+            </a>
+          </Button>
+          <ContactDialog>
+            <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60">
+              Contact
             </Button>
-            <ContactDialog>
-              <Button variant="secondary" className="rounded-l-none rounded-r-3xl border border-white/8">Contact</Button>
-            </ContactDialog>
-          </div>
+          </ContactDialog>
         </div>
 
-        {/* Desktop right section */}
-        <div className="hidden lg:flex flex-1 gap-2 justify-end">
+        {/* Desktop Right Action Controls */}
+        <div className="hidden lg:flex items-center gap-3">
           <NavigationMenu>
             <NavigationMenuList>
               <NavigationMenuItem>
-                <NavigationMenuTrigger className="bg-primary/10 text-primary hover:bg-primary/20">
-                  <Globe className="size-5" />
+                <NavigationMenuTrigger className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 rounded-full h-9 px-3">
+                  <Globe className="w-4 h-4 text-zinc-400" />
                 </NavigationMenuTrigger>
                 <NavigationMenuContent>
-                  <div className="p-2">
+                  <div className="p-2 min-w-32 bg-zinc-900 border border-zinc-800 rounded-xl shadow-xl">
                     <NavigationMenuLink asChild>
-                      <button className="block w-full px-3 py-2 text-sm rounded-md hover:bg-accent text-left">
+                      <button className="block w-full px-3 py-1.5 text-xs rounded-lg hover:bg-zinc-800 text-left font-medium text-zinc-200">
                         English
                       </button>
                     </NavigationMenuLink>
                     <NavigationMenuLink asChild>
-                      <button className="block w-full px-3 py-2 text-sm rounded-md hover:bg-accent text-left">
+                      <button className="block w-full px-3 py-1.5 text-xs rounded-lg hover:bg-zinc-800 text-left font-medium text-zinc-200">
                         Vietnamese
                       </button>
                     </NavigationMenuLink>
@@ -75,88 +80,78 @@ const NavBar = () => {
               </NavigationMenuItem>
             </NavigationMenuList>
           </NavigationMenu>
-            {user ? (
-              <Button variant="secondary" onClick={() => signOut()}>
-                Sign out
-              </Button>
-            ) : (
-              <Button onClick={() => navigate("/signin")}>
-                Sign in
-              </Button>
-            )}
+
+          {user ? (
+            <Button variant="secondary" size="sm" className="rounded-full text-xs font-medium cursor-pointer border border-zinc-800" onClick={() => signOut()}>
+              Sign out
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              onClick={() => navigate("/signin")}
+              className="rounded-full text-xs font-medium cursor-pointer bg-white text-zinc-950 hover:bg-zinc-200 transition-colors"
+            >
+              Sign in
+            </Button>
+          )}
         </div>
 
-        {/* Mobile hamburger button */}
+        {/* Mobile Hamburger Button */}
         <div className="flex lg:hidden">
           <Button
             variant="ghost"
             size="icon"
+            className="rounded-full text-zinc-300"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
           >
-            {mobileMenuOpen ? (
-              <X className="size-6" />
-            ) : (
-              <Menu className="size-6" />
-            )}
+            {mobileMenuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
           </Button>
         </div>
       </nav>
 
-      {/* Mobile menu */}
+      {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="lg:hidden border-t">
-          <div className="flex flex-col gap-2 px-4 py-4">
-            <Button variant="ghost" className="justify-start">
-              Stories
-            </Button>
-            <Button variant="ghost" className="justify-start">
-              Events
-            </Button>
-            <Button variant="ghost" className="justify-start">
-              Friends
-            </Button>
-            <Button variant="ghost" className="justify-start">
-              Support
-            </Button>
-            <Button variant="ghost" className="justify-start" asChild>
+        <div className="lg:hidden relative z-50 bg-zinc-950/95 backdrop-blur-xl">
+          <div className="flex flex-col gap-1.5 px-6 py-4">
+            <Button variant="ghost" className="justify-start text-sm text-zinc-300" asChild>
               <a href="https://docs.katanaid.com/">Docs</a>
             </Button>
             <ContactDialog>
-              <Button variant="ghost" className="justify-start">
+              <Button variant="ghost" className="justify-start text-sm text-zinc-300">
                 Contact
               </Button>
             </ContactDialog>
-            <div className="border-t my-2" />
-            <p className="text-sm text-muted-foreground px-4">Language</p>
-            <Button variant="ghost" className="justify-start">
+            <div className="border-t border-zinc-800 my-2" />
+            <p className="text-xs text-zinc-500 px-3 font-mono">Language</p>
+            <Button variant="ghost" className="justify-start text-sm text-zinc-300">
               English
             </Button>
-            <Button variant="ghost" className="justify-start">
+            <Button variant="ghost" className="justify-start text-sm text-zinc-300">
               Vietnamese
             </Button>
-            <div className="border-t my-2" />
-              {user ? (
-                <Button
-                  className="w-full"
-                  variant="secondary"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    signOut();
-                  }}
-                >
-                  Sign out
-                </Button>
-              ) : (
-                <Button
-                  className="w-full"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    navigate("/signin");
-                  }}
-                >
-                  Sign in
-                </Button>
-              )}
+            <div className="border-t border-zinc-800 my-2" />
+            {user ? (
+              <Button
+                className="w-full rounded-full"
+                variant="secondary"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  signOut();
+                }}
+              >
+                Sign out
+              </Button>
+            ) : (
+              <Button
+                className="w-full rounded-full bg-white text-zinc-950 hover:bg-zinc-200"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  navigate("/signin");
+                }}
+              >
+                Sign in
+              </Button>
+            )}
           </div>
         </div>
       )}

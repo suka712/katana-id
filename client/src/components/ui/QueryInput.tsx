@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { Loader2Icon } from "lucide-react";
-import { cn } from "@/lib/httputils";
-import { Input } from "@/components/ui/input";
+import { Loader2Icon, Search, ArrowRight } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
 interface QueryInputProps {
@@ -9,7 +8,7 @@ interface QueryInputProps {
   onSearch: (query: string) => void;
   /** Disables input + shows spinner on button while a check is running */
   loading?: boolean;
-  /** Pulses the glow to match the scanning cards */
+  /** Pulses border to match the scanning cards */
   scanning?: boolean;
   className?: string;
 }
@@ -30,37 +29,45 @@ export function QueryInput({
   };
 
   return (
-    <div className={cn("flex items-center gap-2", className)}>
-      <Input
-        placeholder='I am building Tinder but for Dog lovers called "Ruffle" . . .'
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && submit()}
-        disabled={loading}
+    <div className={cn("relative w-full max-w-2xl", className)}>
+      <div
         className={cn(
-          "flex-1 rounded-full border-white/10 bg-white/5 backdrop-blur-sm",
-          "focus-visible:border-primary/40",
-          "transition-[box-shadow] duration-700",
-          scanning
-            ? "shadow-[0_0_32px_-4px_oklch(65%_0.22_268/0.55)]"
-            : "shadow-[0_0_24px_-6px_oklch(65%_0.22_268/0.25)]",
-        )}
-      />
-      <Button
-        onClick={submit}
-        disabled={loading}
-        className={cn(
-          "shrink-0 rounded-full",
-          "shadow-[0_0_24px_-4px_oklch(65%_0.22_268/0.5)]",
-          "hover:shadow-[0_0_36px_-4px_oklch(65%_0.22_268/0.75)]",
-          "transition-shadow duration-300",
+          "relative flex items-center bg-zinc-900/90 backdrop-blur-xl border border-zinc-800 rounded-full p-2 pl-5 shadow-xl transition-all duration-200 focus-within:border-zinc-600 focus-within:ring-1 focus-within:ring-zinc-700",
+          scanning && "border-zinc-600 ring-1 ring-zinc-700"
         )}
       >
-        {loading
-          ? <Loader2Icon className="w-4 h-4 animate-spin" />
-          : "Check"
-        }
-      </Button>
+        <Search className="w-4 h-4 text-zinc-400 mr-3 shrink-0" />
+        <input
+          type="text"
+          placeholder='I am building Tinder but for Dog lovers called "Ruffle" . . .'
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && submit()}
+          disabled={loading}
+          className="w-full bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 outline-none pr-3"
+        />
+        <Button
+          onClick={submit}
+          disabled={loading || !value.trim()}
+          className={cn(
+            "shrink-0 rounded-full px-5 py-2 font-medium text-xs md:text-sm transition-all duration-200 cursor-pointer",
+            "bg-white text-zinc-950 hover:bg-zinc-200 shadow-sm",
+            "disabled:opacity-40 disabled:cursor-not-allowed"
+          )}
+        >
+          {loading ? (
+            <span className="flex items-center gap-2">
+              <Loader2Icon className="w-4 h-4 animate-spin" />
+              Scanning...
+            </span>
+          ) : (
+            <span className="flex items-center gap-1.5 font-semibold">
+              Check
+              <ArrowRight className="w-4 h-4" />
+            </span>
+          )}
+        </Button>
+      </div>
     </div>
   );
 }
