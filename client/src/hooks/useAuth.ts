@@ -1,5 +1,14 @@
-import { useContext } from "react";
-import { AuthContext } from "@/lib/auth-context";
+import { useContext, createContext } from "react";
+import { type User } from "@/types/auth";
+
+export type AuthContextValue = {
+  user: User | null;
+  loading: boolean;
+  refetch: () => Promise<unknown>;
+  signOut: () => Promise<void>;
+}
+
+export const AuthContext = createContext<AuthContextValue | null>(null);
 
 export const useAuth = () => {
   const ctx = useContext(AuthContext);

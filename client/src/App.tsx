@@ -7,7 +7,7 @@ import LandingPage from "./pages/public-pages/LandingPage";
 import SignInPage from "./pages/public-pages/SignInPage";
 import NotFoundPage from "./pages/public-pages/NotFoundPage";
 import ResultPage from "./pages/app-pages/ResultPage";
-import { AuthProvider } from "@/lib/auth";
+import { AuthProvider } from "@/components/auth/AuthProvider";
 import { queryClient } from "@/lib/queryClient";
 
 const pageVariants = {

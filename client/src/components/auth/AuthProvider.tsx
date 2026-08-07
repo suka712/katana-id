@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { axiosInstance as axiosInstance } from "@/lib/axios";
-import { AuthContext, type User } from "@/lib/auth-context";
+import { type User } from "@/types/auth";
+import { AuthContext } from "@/hooks/useAuth";
 
 const meQueryKey = ["auth", "me"] as const;
 
