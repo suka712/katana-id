@@ -1,11 +1,14 @@
 import { Route, Routes, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AnimatePresence, motion } from "framer-motion";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import LandingPage from "./pages/public-pages/LandingPage";
 import SignInPage from "./pages/public-pages/SignInPage";
 import NotFoundPage from "./pages/public-pages/NotFoundPage";
 import ResultPage from "./pages/app-pages/ResultPage";
 import { AuthProvider } from "@/lib/auth";
+import { queryClient } from "@/lib/queryClient";
 
 const pageVariants = {
   initial: { opacity: 0, y: 8 },
@@ -31,10 +34,13 @@ const AnimatedRoutes = () => {
 
 const App = () => {
   return (
-    <AuthProvider>
-      <Toaster position="top-center" />
-      <AnimatedRoutes />
-    </AuthProvider>
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <Toaster position="top-center" />
+        <AnimatedRoutes />
+      </AuthProvider>
+      <ReactQueryDevtools initialIsOpen={false} />
+    </QueryClientProvider>
   );
 }
 

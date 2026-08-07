@@ -1,56 +1,39 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { axiosInstance } from "@/lib/axios";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { axiosInstance as axiosInstance } from "@/lib/axios";
+import { AuthContext, type User } from "@/lib/auth-context";
 
-interface User {
-  email: string;
-  username: string;
-}
+const meQueryKey = ["auth", "me"] as const;
 
-interface AuthContextValue {
-  user: User | null;
-  loading: boolean;
-  refetch: () => Promise<void>;
-  signOut: () => Promise<void>;
-}
-
-const AuthContext = createContext<AuthContextValue | null>(null);
+const fetchMe = async (): Promise<User | null> => {
+  try {
+    const res = await axiosInstance.get<User>("/auth/me");
+    return res.data;
+  } catch {
+    return null;
+  }
+};
 
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
 
-  const refetch = useCallback(async () => {
-    try {
-      const res = await axiosInstance.get<User>("/auth/me");
-      setUser(res.data);
-    } catch {
-      setUser(null);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const { data: user, isLoading, refetch } = useQuery({
+    queryKey: meQueryKey,
+    queryFn: fetchMe,
+    retry: false,
+  });
 
-  useEffect(() => {
-    refetch();
-  }, [refetch]);
+  const signOutMutation = useMutation({
+    mutationFn: () => axiosInstance.post("/auth/logout"),
+    onSettled: () => queryClient.setQueryData(meQueryKey, null),
+  });
 
-  const signOut = useCallback(async () => {
-    try {
-      await axiosInstance.post("/auth/logout");
-    } finally {
-      setUser(null);
-    }
-  }, []);
+  const signOut = async () => {
+    await signOutMutation.mutateAsync();
+  };
 
   return (
-    <AuthContext.Provider value={{ user, loading, refetch, signOut }}>
+    <AuthContext.Provider value={{ user: user ?? null, loading: isLoading, refetch, signOut }}>
       {children}
     </AuthContext.Provider>
   );
-};
-
-export const useAuth = () => {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used within an AuthProvider");
-  return ctx;
 };

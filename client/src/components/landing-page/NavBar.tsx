@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Menu, X, Globe } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useScrollNavbar } from "@/hooks/useScrollNavbar";
-import { useAuth } from "@/lib/auth";
+import { useAuth } from "@/hooks/useAuth";
 import { ContactDialog } from "./ContactDialog";
 import { NavigationMenu, NavigationMenuContent, NavigationMenuItem, NavigationMenuLink, NavigationMenuList, NavigationMenuTrigger } from "../ui/navigation-menu";
 import { Button } from "../ui/button";
@@ -11,7 +11,7 @@ import logo from "/logo.svg";
 const NavBar = () => {
   const navigate = useNavigate();
   const { showNavbar } = useScrollNavbar();
-  const { user, signOut } = useAuth();
+  const { user, loading, signOut } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (
@@ -81,7 +81,9 @@ const NavBar = () => {
             </NavigationMenuList>
           </NavigationMenu>
 
-          {user ? (
+          {loading ? (
+            <div className="h-8 w-20 rounded-full bg-zinc-900/60 animate-pulse" />
+          ) : user ? (
             <Button variant="secondary" size="sm" className="rounded-full text-xs font-medium cursor-pointer border border-zinc-800" onClick={() => signOut()}>
               Sign out
             </Button>
@@ -130,7 +132,9 @@ const NavBar = () => {
               Vietnamese
             </Button>
             <div className="border-t border-zinc-800 my-2" />
-            {user ? (
+            {loading ? (
+              <div className="w-full h-9 rounded-full bg-zinc-900/60 animate-pulse" />
+            ) : user ? (
               <Button
                 className="w-full rounded-full"
                 variant="secondary"

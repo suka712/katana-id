@@ -5,6 +5,7 @@ import { AxiosError } from "axios";
 import { toast } from "sonner";
 import logo from "/logo.svg";
 import { axiosInstance } from "@/lib/axios";
+import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -18,6 +19,7 @@ const SignInPage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirect = searchParams.get("redirect");
+  const { refetch: refetchUser } = useAuth();
   const [step, setStep] = useState<"email" | "otp">("email");
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
@@ -51,10 +53,8 @@ const SignInPage = () => {
     } else {
       setLoading(true);
       try {
-        await axiosInstance.post("/auth/verify-otp", {
-          Email: email,
-          OTP: otp,
-        });
+        await axiosInstance.post("/auth/verify-otp", { Email: email, OTP: otp });
+        await refetchUser();
         navigate(redirect ?? "/");
       } catch (err) {
         const msg =
