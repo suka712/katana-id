@@ -19,7 +19,7 @@ const SignInPage = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirect = searchParams.get("redirect");
-  const { refetch: refetchUser } = useAuth();
+  const { refetch } = useAuth();
   const [step, setStep] = useState<"email" | "otp">("email");
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
@@ -54,7 +54,7 @@ const SignInPage = () => {
       setLoading(true);
       try {
         await axiosInstance.post("/auth/verify-otp", { Email: email, OTP: otp });
-        await refetchUser();
+        await refetch();
         navigate(redirect ?? "/");
       } catch (err) {
         const msg =

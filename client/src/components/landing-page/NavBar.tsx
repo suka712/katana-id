@@ -10,7 +10,7 @@ import logo from "/logo.svg";
 const NavBar = () => {
   const navigate = useNavigate();
   const { showNavbar } = useScrollNavbar();
-  const { user, loading, signOut } = useAuth();
+  const { user, isLoading, signOut } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   return (
@@ -75,7 +75,7 @@ const NavBar = () => {
             </NavigationMenuList>
           </NavigationMenu>
 
-          {loading ? (
+          {isLoading ? (
             <div className="h-8 w-20 rounded-full bg-zinc-900/60 animate-pulse" />
           ) : user ? (
             <Button variant="secondary" size="sm" className="rounded-full text-xs font-medium cursor-pointer border border-zinc-800" onClick={() => signOut()}>
@@ -121,7 +121,7 @@ const NavBar = () => {
               Vietnamese
             </Button>
             <div className="border-t border-zinc-800 my-2" />
-            {loading ? (
+            {isLoading ? (
               <div className="w-full h-9 rounded-full bg-zinc-900/60 animate-pulse" />
             ) : user ? (
               <Button

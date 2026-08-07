@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { axiosInstance as axiosInstance } from "@/lib/axios";
+import { axiosInstance } from "@/lib/axios";
 import { type User } from "@/types/auth";
 import { AuthContext } from "@/hooks/useAuth";
 
@@ -33,7 +33,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user: user ?? null, loading: isLoading, refetch, signOut }}>
+    <AuthContext.Provider value={{ user: user ?? null, isLoading, refetch, signOut }}>
       {children}
     </AuthContext.Provider>
   );
