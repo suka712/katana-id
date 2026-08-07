@@ -15,9 +15,9 @@ import (
 
 	"github.com/trnahnh/katana-id/internal/auth"
 	// "github.com/trnahnh/katana-id/internal/check"
+	"github.com/trnahnh/katana-id/internal/config"
 	"github.com/trnahnh/katana-id/internal/db"
 	"github.com/trnahnh/katana-id/internal/health"
-	"github.com/trnahnh/katana-id/internal/config"
 	"github.com/trnahnh/katana-id/internal/middleware"
 )
 

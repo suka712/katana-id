@@ -28,7 +28,7 @@ type successResponse struct {
 }
 
 type meResponse struct {
-	Email string `json:"email"`
+	Email    string `json:"email"`
 	Username string `json:"username"`
 }
 
@@ -68,27 +68,30 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, meResponse{
-		Email: email,
-		Username: user.Username, 
+		Email:    email,
+		Username: user.Username,
 	})
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	cookie, _ := r.Cookie("session")
 	id, _ := uuid.Parse(cookie.Value)
-	
+
 	token := pgtype.UUID{
 		Valid: true,
 		Bytes: id,
 	}
 	ctx := r.Context()
 	h.Queries.DeleteSessionByToken(ctx, token)
-	
+
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session",
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteLaxMode,
 	})
 
 	httputil.WriteJSON(w, http.StatusOK, successResponse{
@@ -114,18 +117,18 @@ func (h *Handler) SendOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-  expires := pgtype.Timestamptz{
-    Time: time.Now().Add(5 * time.Minute),
-    Valid: true,
-  }
+	expires := pgtype.Timestamptz{
+		Time:  time.Now().Add(5 * time.Minute),
+		Valid: true,
+	}
 
 	if err := h.Queries.CreateOTP(context.Background(), gendb.CreateOTPParams{
-		Email: req.Email,
-		Otp:   otp,
-    ExpiresAt: expires,
+		Email:     req.Email,
+		Otp:       otp,
+		ExpiresAt: expires,
 	}); err != nil {
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorResponse{Error: "Something went wrong"})
-    return
+		return
 	}
 
 	if err := sendOTP(h.EmailClient, req.Email, otp); err != nil {

@@ -25,7 +25,7 @@ func Connect(ctx context.Context, connString string) (*gendb.Queries, *pgxpool.P
 	queries := gendb.New(pool)
 
 	log.Print("☁️  DB connected")
-	
+
 	return queries, pool, nil
 }
 
