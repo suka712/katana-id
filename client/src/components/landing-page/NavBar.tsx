@@ -3,7 +3,6 @@ import { Menu, X, Globe } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useScrollNavbar } from "@/hooks/useScrollNavbar";
 import { useAuth } from "@/hooks/useAuth";
-import { ContactDialog } from "./ContactDialog";
 import { NavigationMenu, NavigationMenuContent, NavigationMenuItem, NavigationMenuLink, NavigationMenuList, NavigationMenuTrigger } from "../ui/navigation-menu";
 import { Button } from "../ui/button";
 import logo from "/logo.svg";
@@ -48,11 +47,6 @@ const NavBar = () => {
               Docs
             </a>
           </Button>
-          <ContactDialog>
-            <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60">
-              Contact
-            </Button>
-          </ContactDialog>
         </div>
 
         {/* Desktop Right Action Controls */}
@@ -118,11 +112,6 @@ const NavBar = () => {
             <Button variant="ghost" className="justify-start text-sm text-zinc-300" asChild>
               <a href="https://docs.katanaid.com/">Docs</a>
             </Button>
-            <ContactDialog>
-              <Button variant="ghost" className="justify-start text-sm text-zinc-300">
-                Contact
-              </Button>
-            </ContactDialog>
             <div className="border-t border-zinc-800 my-2" />
             <p className="text-xs text-zinc-500 px-3 font-mono">Language</p>
             <Button variant="ghost" className="justify-start text-sm text-zinc-300">
