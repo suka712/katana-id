@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="landingpage.png" alt="KatanaID landing page" width="820" />
+  <img src="landing_page.png" alt="KatanaID landing page" width="820" />
 </p>
 
 ---
