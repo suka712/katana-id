@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { CornerDownLeftIcon, Loader2Icon } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ArrowRightIcon, CornerDownLeftIcon, Loader2Icon } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { PRESETS } from "@/lib/presets";
 import { normalize, USE_MOCK } from "@/lib/normalize/client";
@@ -8,6 +10,27 @@ import { DATETIME_SAMPLES } from "@/lib/normalize/mock";
 import type { NormalizeResponse } from "@/lib/normalize/types";
 
 const TIMEZONE = "Asia/Ho_Chi_Minh";
+
+// Tries before anonymous visitors are asked to sign in. This only shapes the UI;
+// the real limit has to live on the server (see server/api/DESIGN.md).
+const FREE_RUNS = 3;
+const RUNS_KEY = "katana.playground.runs";
+
+const readRuns = () => {
+  try {
+    return Number(localStorage.getItem(RUNS_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+};
+
+const saveRuns = (n: number) => {
+  try {
+    localStorage.setItem(RUNS_KEY, String(n));
+  } catch {
+    // Storage blocked: the server limit still applies.
+  }
+};
 
 // Minimal JSON highlighting: keys, strings, numbers, literals.
 const Json = ({ value }: { value: unknown }) => {
@@ -38,6 +61,10 @@ const Json = ({ value }: { value: unknown }) => {
 export const Playground = () => {
   const [presetId, setPresetId] = useState("datetime");
   const [input, setInput] = useState(DATETIME_SAMPLES[0].input);
+  const [runs, setRuns] = useState(readRuns);
+  const [gated, setGated] = useState(false);
+  const { user } = useAuth();
+  const triesLeft = Math.max(0, FREE_RUNS - runs);
 
   const run = useMutation({
     mutationFn: (text: string) =>
@@ -48,7 +75,17 @@ export const Playground = () => {
   });
 
   const submit = (text = input) => {
-    if (text.trim()) run.mutate(text);
+    if (!text.trim()) return;
+    if (!user) {
+      if (runs >= FREE_RUNS) {
+        setGated(true);
+        return;
+      }
+      setRuns(runs + 1);
+      saveRuns(runs + 1);
+    }
+    setGated(false);
+    run.mutate(text);
   };
 
   const response: NormalizeResponse | undefined = run.data;
@@ -111,6 +148,12 @@ export const Playground = () => {
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[11px] font-mono text-zinc-500">
                   Reference: now, {TIMEZONE}
+                  {!user && (
+                    <>
+                      <br />
+                      {triesLeft === 1 ? "1 free try left" : `${triesLeft} free tries left`}
+                    </>
+                  )}
                 </span>
                 <button
                   type="submit"
@@ -153,6 +196,20 @@ export const Playground = () => {
                 <span className="text-[10px] font-mono uppercase tracking-wider text-amber-300/80">Sample responses</span>
               )}
             </div>
+            {gated ? (
+              <div className="flex-1 flex flex-col items-center justify-center gap-4 rounded-2xl bg-zinc-950/60 border border-zinc-800 p-6 text-center">
+                <p className="text-sm text-zinc-300 max-w-xs leading-relaxed">
+                  That's your {FREE_RUNS} free tries. Sign in with your email to keep using the playground.
+                </p>
+                <Link
+                  to="/signin?redirect=/%23playground"
+                  className="flex items-center gap-1.5 rounded-full bg-white text-zinc-950 px-4 py-1.5 text-xs font-medium hover:bg-zinc-200"
+                >
+                  Sign in
+                  <ArrowRightIcon className="w-3.5 h-3.5" />
+                </Link>
+              </div>
+            ) : (
             <pre className="flex-1 overflow-auto rounded-2xl bg-zinc-950/60 border border-zinc-800 p-4 text-[12px] leading-relaxed font-mono text-zinc-300">
               {run.isError ? (
                 <span className="text-red-300">{(run.error as Error).message}</span>
@@ -162,6 +219,7 @@ export const Playground = () => {
                 <span className="text-zinc-600">Press Normalize or pick an example.</span>
               )}
             </pre>
+            )}
           </div>
         </div>
       </div>

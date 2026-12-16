@@ -78,6 +78,7 @@ RFC 9457 `application/problem+json` with a stable `code`: `invalid_request`, `un
 ## Auth and versioning
 
 - API keys: `Authorization: Bearer ktn_...`. The dashboard keeps the current email OTP sessions.
+- The site's playground calls without a key. The server allows a few anonymous calls per IP (start at 3 a day) and then returns `rate_limited`, which the site turns into a sign-in prompt. Signed-in sessions get a higher limit. The site already counts tries in the browser, but that is only UI.
 - URL major version (`/v1`). Each normalizer carries its own `version`. A change that breaks a result shape bumps it, and `options.version` pins an older one.
 
 ## Server shape (Go)
