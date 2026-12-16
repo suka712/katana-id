@@ -3,34 +3,42 @@
 </p>
 
 <h1 align="center">KatanaID</h1>
-<p align="center">Find the perfect name for your next project. Everywhere.</p>
+<p align="center">Messy text in. Clean JSON out.</p>
 
 <p align="center">
   <a href="https://katanaid.com">katanaid.com</a> ·
   <a href="https://docs.katanaid.com">Docs</a>
 </p>
 
-<p align="center">
-  <img src="landing_page.png" alt="KatanaID landing page" width="820" />
-</p>
-
 ---
 
-Naming a project usually means opening fifteen tabs — a domain registrar, GitHub, npm, Reddit, a couple of "is this taken" searches — and cross-referencing all of it by hand. KatanaID does that in one pass: describe what you're building, and it checks availability everywhere that matters.
+KatanaID is a normalization API for Vietnamese and English text. You send a string the way a person typed it and get back structured JSON you can store, compare and query.
 
-## Features
+The first preset is dates and times: "thứ 2 tuần sau lúc 3h chiều" or "next Fri 3pm" resolved against a reference time and time zone.
 
-- **Generate the perfect name** — describe your idea and get brand name candidates that are memorable, available, and ready to claim.
-- **Domain availability** — check `.com`, `.dev`, `.io`, and dozens more TLDs instantly.
-- **Social handles** — X, Instagram, TikTok, and Reddit handle availability in one shot.
-- **Search presence** — see how crowded a name is on Google, the App Store, and Play Store before you commit to it.
-- **Summary report** — a shareable comparison of every check — availability, conflicts, and top picks — for your team.
+> Status: the API is being built. The site's playground runs on sample responses until the server side is ready.
 
-### How it works
+## Presets
 
-1. **Describe your idea** — one sentence is enough, no forms.
-2. **Pick a name** — get options that are memorable and likely free.
-3. **Check everywhere** — domains, handles, and search results confirmed at once.
+| Preset | Example input | Output | Status |
+|---|---|---|---|
+| `datetime` | `15h30 thứ 6` | `2026-12-18T15:30:00+07:00` | First |
+| `address_vn` | `12 Nguyễn Huệ, P. Bến Nghé, Q.1` | street, ward, province (post-2025 provinces) | Planned |
+| `phone` | `0912 345 678` | `+84912345678` | Planned |
+| `money` | `5 triệu rưỡi` | `5500000` VND | Planned |
+| `entity` | `vinamilk jsc` | one company record | Planned |
+
+## API
+
+Every preset shares one request and response shape:
+
+```bash
+curl https://api.katanaid.com/v1/normalize/datetime \
+  -H "Authorization: Bearer $KATANA_KEY" \
+  -d '{"input": "15h30 thứ 6", "context": {"timezone": "Asia/Ho_Chi_Minh"}}'
+```
+
+The contract is in [`server/api/openapi.yaml`](server/api/openapi.yaml) and the reasoning behind it in [`server/api/DESIGN.md`](server/api/DESIGN.md).
 
 ## Tech Stack
 

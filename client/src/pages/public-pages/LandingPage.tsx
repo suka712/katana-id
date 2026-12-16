@@ -2,11 +2,13 @@ import { ArrowRightIcon } from "lucide-react";
 import { Link } from "react-router-dom";
 import AnimationContainer from "@/components/ui/animation-container";
 import MaxWidthWrapper from "@/components/ui/max-width-container";
-import { BentoCard, BentoGrid, CARDS } from "@/components/ui/bento-grid";
 import { Button } from "@/components/ui/button";
 import Footer from "@/components/landing-page/Footer";
 import NavBar from "@/components/landing-page/NavBar";
+import { Playground } from "@/components/landing-page/Playground";
+import { Presets } from "@/components/landing-page/Presets";
 import { Process } from "@/components/landing-page/Process";
+import { ApiExample } from "@/components/landing-page/ApiExample";
 
 const LandingPage = () => {
   return (
@@ -19,45 +21,30 @@ const LandingPage = () => {
         {/* Subtle top spotlight glow */}
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[800px] h-[300px] bg-gradient-to-b from-zinc-800/20 via-zinc-900/10 to-transparent pointer-events-none blur-3xl" />
         <h1 className="font-heading text-4xl sm:text-6xl md:text-7xl leading-[1.08] text-center mt-6 max-w-4xl tracking-tight text-white">
-          Find the perfect name for your next project.{" "}
+          Messy text in.{" "}
           <span className="italic font-serif bg-linear-to-br from-white via-zinc-300 to-zinc-500 bg-clip-text text-transparent">
-            Everywhere.
+            Clean JSON out.
           </span>
         </h1>
 
         <p className="text-base md:text-lg text-zinc-400 mt-6 text-center max-w-xl leading-relaxed">
-          Domains, Social handles, Search presence — all in one click.
+          A normalization API for Vietnamese and English. It starts with dates and times, so "thứ 2 tuần sau lúc 3h
+          chiều" comes back as a timestamp you can store.
         </p>
+
+        <AnimationContainer delay={0.1} className="mt-10 w-full flex justify-center">
+          <Playground />
+        </AnimationContainer>
       </div>
 
-      {/* ----------------------------------Features section---------------------------------- */}
-      <MaxWidthWrapper id="features" className="pt-32 md:pt-44 relative z-10">
-        <AnimationContainer delay={0.1}>
-          <div className="flex flex-col w-full items-center justify-center py-4">
-            <h2 className="text-center text-3xl md:text-5xl leading-tight font-heading text-white mt-6">
-              Everything you need to{" "}
-              <span className="italic font-serif bg-linear-to-br from-white via-zinc-300 to-zinc-500 bg-clip-text text-transparent">
-                name your brand
-              </span>
-              .
-            </h2>
-            <p className="text-sm md:text-base mt-4 text-center text-zinc-400 max-w-lg leading-relaxed">
-              One search. Every platform, covered.
-            </p>
-          </div>
-        </AnimationContainer>
-
-        <AnimationContainer delay={0.2}>
-          <BentoGrid className="py-8">
-            {CARDS.map((feature, idx) => (
-              <BentoCard key={idx} {...feature} />
-            ))}
-          </BentoGrid>
-        </AnimationContainer>
-      </MaxWidthWrapper>
+      {/* ----------------------------------Presets---------------------------------- */}
+      <Presets />
 
       {/* ----------------------------------Process---------------------------------- */}
       <Process />
+
+      {/* ----------------------------------API example---------------------------------- */}
+      <ApiExample />
 
       {/* ----------------------------------CTA Section---------------------------------- */}
       <MaxWidthWrapper className="mt-36 md:mt-48 pb-24 relative z-10">
@@ -67,10 +54,10 @@ const LandingPage = () => {
             <div className="absolute top-0 inset-x-0 h-px bg-linear-to-r from-transparent via-zinc-400/50 to-transparent pointer-events-none" />
 
             <h2 className="text-3xl md:text-5xl font-heading text-white tracking-tight leading-tight">
-              Ship your brand faster now.
+              Get a key when the API opens.
             </h2>
             <p className="text-base md:text-lg text-zinc-400 mt-4 max-w-md mx-auto leading-relaxed">
-              Stop Googling one platform at a time. Check everything in seconds — free to start.
+              The API is still being built. Sign in with your email and you'll be first to get a key.
             </p>
             <div className="mt-8 flex items-center justify-center">
               <Button
@@ -79,7 +66,7 @@ const LandingPage = () => {
                 asChild
               >
                 <Link to="/signin" className="flex items-center gap-2">
-                  Check your name
+                  Sign in
                   <ArrowRightIcon className="w-4 h-4" />
                 </Link>
               </Button>
