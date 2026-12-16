@@ -1,7 +1,7 @@
 CREATE TABLE users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  username TEXT NOT NULL UNIQUE,
-  email TEXT NOT NULL,
+  username TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -16,13 +16,13 @@ CREATE TABLE providers (
 
 CREATE TABLE otps (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  email TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
   otp TEXT NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE sessions (
   token UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  email TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
   expires_at TIMESTAMPTZ NOT NULL
 );
