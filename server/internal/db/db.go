@@ -10,7 +10,7 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/trnahnh/katana-id/internal/db/generated"
+	"gitlab.com/nauri/katana-id/server/internal/db/generated"
 )
 
 //go:embed migrations/*.sql

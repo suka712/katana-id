@@ -13,12 +13,11 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/resend/resend-go/v3"
 
-	"github.com/trnahnh/katana-id/internal/features/auth"
-	"github.com/trnahnh/katana-id/internal/features/health"
-	// "github.com/trnahnh/katana-id/internal/check"
-	"github.com/trnahnh/katana-id/internal/config"
-	"github.com/trnahnh/katana-id/internal/db"
-	"github.com/trnahnh/katana-id/internal/middleware"
+	"gitlab.com/nauri/katana-id/server/internal/config"
+	"gitlab.com/nauri/katana-id/server/internal/db"
+	"gitlab.com/nauri/katana-id/server/internal/features/auth"
+	"gitlab.com/nauri/katana-id/server/internal/features/health"
+	"gitlab.com/nauri/katana-id/server/internal/middleware"
 )
 
 func main() {
@@ -39,13 +38,6 @@ func main() {
 	email := resend.NewClient(env.ResendAPIKey)
 	auth := &auth.Handler{Queries: queries, EmailClient: email}
 
-	// checkHandler := &check.Handler{
-	// 	Store:        check.NewStore(),
-	// 	GitHubToken:  os.Getenv("GITHUB_TOKEN"),
-	// 	BraveAPIKey:  os.Getenv("BRAVE_API_KEY"),
-	// 	TwitterToken: os.Getenv("TWITTER_BEARER_TOKEN"),
-	// }
-
 	r := chi.NewRouter()
 
 	r.Use(cors.Handler(middleware.CorsOptions()))
@@ -59,12 +51,6 @@ func main() {
 		r.Get("/me", auth.Me)
 		r.Post("/logout", auth.Logout)
 	})
-
-	// r.Route("/check", func(r chi.Router) {
-	// 	r.Use(auth.RequireAuth)
-	// 	r.Post("/", checkHandler.Check)
-	// 	r.Get("/{id}", checkHandler.Stream)
-	// })
 
 	port := os.Getenv("PORT")
 	log.Printf("🍊 Server is starting on port %s", port)

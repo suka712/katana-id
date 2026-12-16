@@ -1,5 +1,5 @@
 import { ArrowRightIcon } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import AnimationContainer from "@/components/ui/animation-container";
 import MaxWidthWrapper from "@/components/ui/max-width-container";
 import { BentoCard, BentoGrid, CARDS } from "@/components/ui/bento-grid";
@@ -7,13 +7,8 @@ import { Button } from "@/components/ui/button";
 import Footer from "@/components/landing-page/Footer";
 import NavBar from "@/components/landing-page/NavBar";
 import { Process } from "@/components/landing-page/Process";
-import { SideScroll } from "@/components/landing-page/SideScroll";
-import { QueryInput } from "@/components/ui/QueryInput";
 
 const LandingPage = () => {
-  const navigate = useNavigate();
-  const goToResult = (q: string) => navigate(`/result?q=${encodeURIComponent(q)}`);
-
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 selection:bg-zinc-800 selection:text-white font-sans antialiased">
       {/* ----------------------------------NavBar---------------------------------- */}
@@ -33,15 +28,7 @@ const LandingPage = () => {
         <p className="text-base md:text-lg text-zinc-400 mt-6 text-center max-w-xl leading-relaxed">
           Domains, Social handles, Search presence — all in one click.
         </p>
-
-        <QueryInput
-          onSearch={goToResult}
-          className="mt-10 w-full max-w-2xl"
-        />
       </div>
-
-      {/* ----------------------------------Side scroll---------------------------------- */}
-      <SideScroll />
 
       {/* ----------------------------------Features section---------------------------------- */}
       <MaxWidthWrapper id="features" className="pt-32 md:pt-44 relative z-10">

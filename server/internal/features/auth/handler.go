@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/resend/resend-go/v3"
-	"github.com/trnahnh/katana-id/internal/db/generated"
-	"github.com/trnahnh/katana-id/internal/httputil"
+	"gitlab.com/nauri/katana-id/server/internal/db/generated"
+	"gitlab.com/nauri/katana-id/server/internal/httputil"
 )
 
 var emailRegex = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$`)
