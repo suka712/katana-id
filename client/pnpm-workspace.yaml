@@ -1,0 +1,9 @@
+packages:
+  - "."
+
+# Let esbuild (used by Vite) run its install script. pnpm 11+ fails the install otherwise.
+allowBuilds:
+  esbuild: true
+# Same setting for pnpm 10.
+onlyBuiltDependencies:
+  - esbuild
