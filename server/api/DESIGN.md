@@ -1,6 +1,8 @@
 # Normalization API: design (draft)
 
-Status: draft for review. No handlers yet. The contract is in `openapi.yaml`.
+Status: draft. The contract is in `openapi.yaml`. `datetime` is implemented in `internal/features/normalize`.
+
+Not built yet: API keys (any `Authorization` header gets `unauthorized`), the response cache, metrics, `custom/<slug>` normalizers.
 
 ## Goals
 
@@ -44,7 +46,7 @@ Later, without changing the above: `POST /v1/normalizers` (schema + examples) cr
   "result": {
     "type": "instant",
     "start": "2026-12-21T15:00:00+07:00",
-    "granularity": "minute",
+    "granularity": "hour",
     "timezone": "Asia/Ho_Chi_Minh",
     "language": "vi"
   },
@@ -71,6 +73,15 @@ Later, without changing the above: `POST /v1/normalizers` (schema + examples) cr
 
 Options: `prefer` (`future` default, `past`, `nearest`) for bare weekdays and times; `week_start` (`monday` default). Recurring times ("mỗi thứ 2") are out of scope for v1.
 
+How it reads unclear input:
+
+- "3h" with no part of the day leans towards waking hours (15:00). The other reading is in `alternatives`.
+- "in 3 days" is a `duration`, with the resolved date in `alternatives`. With a time ("in 3 days at 9am") it is an `instant`.
+- "3/4" is day first unless `country` is `US`, or `country` is absent and the first locale is `en`. The swapped date is an alternative unless `country` is set.
+- Parts of the day ("tối mai") and whole periods ("tuần sau") are ranges.
+- Vietnamese works without accents too ("thu 2 tuan sau").
+- Lunar dates and Tết return `unparsed` with a warning rather than a wrong date.
+
 ## Errors
 
 RFC 9457 `application/problem+json` with a stable `code`: `invalid_request`, `unknown_normalizer`, `input_too_long`, `unauthorized`, `rate_limited`, `internal`.
@@ -78,7 +89,9 @@ RFC 9457 `application/problem+json` with a stable `code`: `invalid_request`, `un
 ## Auth and versioning
 
 - API keys: `Authorization: Bearer ktn_...`. The dashboard keeps the current email OTP sessions.
-- The site's playground calls without a key. The server allows a few anonymous calls per IP (start at 3 a day) and then returns `rate_limited`, which the site turns into a sign-in prompt. Signed-in sessions get a higher limit. The site already counts tries in the browser, but that is only UI.
+- The site's playground calls without a key. The server allows a few anonymous calls per IP (start at 3 a day) and then returns `rate_limited`, which the site turns into a sign-in prompt. Signed-in sessions get 500 a day. Batch items count one by one, and rejected requests don't count. Counts are kept in memory, so they reset on restart and aren't shared between instances.
+- Behind a proxy, set `TRUSTED_PROXIES` to the number of proxies that append to `X-Forwarded-For`. Without it every visitor shares the proxy's address, and so its 3 tries.
+- The site already counts tries in the browser, but that is only UI.
 - URL major version (`/v1`). Each normalizer carries its own `version`. A change that breaks a result shape bumps it, and `options.version` pins an older one.
 
 ## Server shape (Go)

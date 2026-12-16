@@ -17,6 +17,8 @@ import (
 	"gitlab.com/nauri/katana-id/server/internal/db"
 	"gitlab.com/nauri/katana-id/server/internal/features/auth"
 	"gitlab.com/nauri/katana-id/server/internal/features/health"
+	"gitlab.com/nauri/katana-id/server/internal/features/normalize"
+	"gitlab.com/nauri/katana-id/server/internal/features/normalize/datetime"
 	"gitlab.com/nauri/katana-id/server/internal/middleware"
 )
 
@@ -51,6 +53,12 @@ func main() {
 		r.Get("/me", auth.Me)
 		r.Post("/logout", auth.Logout)
 	})
+
+	r.Route("/v1", normalize.NewHandler(normalize.Config{
+		Normalizers:    []normalize.Normalizer{datetime.New()},
+		SessionEmail:   auth.SessionEmail,
+		TrustedProxies: env.TrustedProxies,
+	}).Routes)
 
 	port := os.Getenv("PORT")
 	log.Printf("🍊 Server is starting on port %s", port)
