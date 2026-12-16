@@ -1,0 +1,42 @@
+# Checks only. Deploy jobs come with the AWS move.
+stages: [check]
+
+server:
+  stage: check
+  image: golang:1.25
+  variables:
+    GOPATH: $CI_PROJECT_DIR/.go
+  cache:
+    key: go-$CI_COMMIT_REF_SLUG
+    paths: [.go/pkg/mod]
+  rules:
+    - changes: [server/**/*, .gitlab-ci.yml]
+  script:
+    - cd server
+    - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+    - go vet ./...
+    - go test ./...
+    - go build ./...
+
+client:
+  stage: check
+  image: node:22
+  cache:
+    key: pnpm-$CI_COMMIT_REF_SLUG
+    paths: [.pnpm-store]
+  rules:
+    - changes: [client/**/*, .gitlab-ci.yml]
+  before_script:
+    - corepack enable
+    - cd client
+    - pnpm config set store-dir $CI_PROJECT_DIR/.pnpm-store
+    - pnpm install --frozen-lockfile
+  script:
+    - pnpm run build
+
+client-lint:
+  extends: client
+  # 4 lint errors already on main (fast-refresh exports, one `any`); fix, then drop allow_failure.
+  allow_failure: true
+  script:
+    - pnpm run lint
