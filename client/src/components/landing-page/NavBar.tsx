@@ -33,14 +33,11 @@ const NavBar = () => {
 
         {/* Desktop Navigation Links */}
         <div className="hidden lg:flex items-center gap-1 bg-zinc-900/60 border border-zinc-800 rounded-full px-2 py-1 backdrop-blur-md">
-          <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60">
-            Development
+          <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60" asChild>
+            <a href="/#playground">Playground</a>
           </Button>
-          <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60">
-            Donate
-          </Button>
-          <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60">
-            Support
+          <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60" asChild>
+            <a href="/#presets">Presets</a>
           </Button>
           <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60" asChild>
             <a href="https://docs.katanaid.com/" target="_blank" rel="noreferrer">
@@ -109,6 +106,12 @@ const NavBar = () => {
       {mobileMenuOpen && (
         <div className="lg:hidden relative z-50 bg-zinc-950/95 backdrop-blur-xl">
           <div className="flex flex-col gap-1.5 px-6 py-4">
+            <Button variant="ghost" className="justify-start text-sm text-zinc-300" asChild>
+              <a href="/#playground" onClick={() => setMobileMenuOpen(false)}>Playground</a>
+            </Button>
+            <Button variant="ghost" className="justify-start text-sm text-zinc-300" asChild>
+              <a href="/#presets" onClick={() => setMobileMenuOpen(false)}>Presets</a>
+            </Button>
             <Button variant="ghost" className="justify-start text-sm text-zinc-300" asChild>
               <a href="https://docs.katanaid.com/">Docs</a>
             </Button>

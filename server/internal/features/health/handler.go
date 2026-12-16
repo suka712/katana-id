@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/trnahnh/katana-id/internal/httputil"
+	"gitlab.com/nauri/katana-id/server/internal/httputil"
 )
 
 type HealthResponse struct {

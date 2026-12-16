@@ -1,4 +1,4 @@
-module github.com/trnahnh/katana-id
+module gitlab.com/nauri/katana-id/server
 
 go 1.25.0
 

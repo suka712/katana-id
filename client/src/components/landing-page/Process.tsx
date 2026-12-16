@@ -1,25 +1,25 @@
-import { PenLine, Sparkles, CheckCircle2 } from "lucide-react";
+import { Send, Braces, ShieldCheck } from "lucide-react";
 import AnimationContainer from "../ui/animation-container";
 import MaxWidthWrapper from "../ui/max-width-container";
 
 const STEPS = [
   {
     number: "01",
-    Icon: PenLine,
-    title: "Describe your idea",
-    description: "One sentence is enough — tell us what you're building.",
+    Icon: Send,
+    title: "Send the text",
+    description: "The raw string as typed, plus a reference time and time zone.",
   },
   {
     number: "02",
-    Icon: Sparkles,
-    title: "Pick a name",
-    description: "We generate options that are memorable and likely free.",
+    Icon: Braces,
+    title: "Get structured JSON",
+    description: "ISO 8601 values, a confidence score, and other readings if the text could mean two things.",
   },
   {
     number: "03",
-    Icon: CheckCircle2,
-    title: "Check everywhere",
-    description: "Domains, handles, and search results — all confirmed at once.",
+    Icon: ShieldCheck,
+    title: "Trust the shape",
+    description: "Every response matches the preset's published schema, so your code can rely on it.",
   },
 ];
 
@@ -29,10 +29,10 @@ export const Process = () => {
       {/* Headline */}
       <AnimationContainer delay={0.1}>
         <p className="text-center text-3xl md:text-5xl leading-tight font-heading text-white mt-6">
-          Finding a name used to take days{" "}
+          Stop writing date parsers{" "}
           <br />
           <span className="italic font-serif bg-linear-to-br from-white via-zinc-300 to-zinc-500 bg-clip-text text-transparent">
-            now it takes minutes.
+            for every project.
           </span>
         </p>
       </AnimationContainer>

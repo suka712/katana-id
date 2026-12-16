@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/trnahnh/katana-id/internal/httputil"
+	"gitlab.com/nauri/katana-id/server/internal/httputil"
 )
 
 type contextKey string

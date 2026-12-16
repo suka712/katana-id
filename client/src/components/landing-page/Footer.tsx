@@ -45,13 +45,18 @@ const Footer = () => {
                 </h3>
                 <ul className="mt-4 space-y-2.5 text-sm text-zinc-400">
                   <li>
-                    <a href="#features" className="hover:text-white transition-colors">
-                      Features
+                    <a href="#playground" className="hover:text-white transition-colors">
+                      Playground
+                    </a>
+                  </li>
+                  <li>
+                    <a href="#presets" className="hover:text-white transition-colors">
+                      Presets
                     </a>
                   </li>
                   <li>
                     <a href="/signin" className="hover:text-white transition-colors">
-                      Get Started
+                      Sign in
                     </a>
                   </li>
                 </ul>
@@ -61,22 +66,17 @@ const Footer = () => {
             <AnimationContainer delay={0.3}>
               <div>
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-200 font-mono">
-                  Platforms
+                  Developers
                 </h3>
                 <ul className="mt-4 space-y-2.5 text-sm text-zinc-400">
                   <li>
-                    <a href="https://github.com" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
-                      GitHub
+                    <a href="https://gitlab.com/nauri/katana-id" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
+                      Source
                     </a>
                   </li>
                   <li>
-                    <a href="https://npmjs.com" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
-                      npm
-                    </a>
-                  </li>
-                  <li>
-                    <a href="https://x.com" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
-                      Social Media
+                    <a href="https://gitlab.com/nauri/katana-id/-/blob/main/server/api/openapi.yaml" target="_blank" rel="noreferrer" className="hover:text-white transition-colors">
+                      OpenAPI spec
                     </a>
                   </li>
                 </ul>
