@@ -19,6 +19,7 @@ import (
 	"gitlab.com/nauri/katana-id/server/internal/features/health"
 	"gitlab.com/nauri/katana-id/server/internal/features/normalize"
 	"gitlab.com/nauri/katana-id/server/internal/features/normalize/datetime"
+	"gitlab.com/nauri/katana-id/server/internal/httputil"
 	"gitlab.com/nauri/katana-id/server/internal/middleware"
 )
 
@@ -38,17 +39,35 @@ func main() {
 	}
 
 	email := resend.NewClient(env.ResendAPIKey)
-	auth := &auth.Handler{Queries: queries, EmailClient: email}
+	auth := auth.NewHandler(queries, email)
 
 	r := chi.NewRouter()
 
 	r.Use(cors.Handler(middleware.CorsOptions()))
-	r.Use(httprate.Limit(60, 1*time.Minute))
 
+	// Outside the limits: a throttled health check would take the server down.
 	r.Get("/health", health.Health)
 
+	perIP := func(n int) func(http.Handler) http.Handler {
+		return httprate.Limit(n, time.Minute, httprate.WithKeyFuncs(func(r *http.Request) (string, error) {
+			return httputil.ClientIP(r, env.TrustedProxies), nil
+		}))
+	}
+	r.Group(func(r chi.Router) {
+		r.Use(perIP(60))
+		routes(r, auth, env, perIP)
+	})
+
+	port := os.Getenv("PORT")
+	log.Printf("🍊 Server is starting on port %s", port)
+	if err := http.ListenAndServe(":"+port, r); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func routes(r chi.Router, auth *auth.Handler, env *config.Env, perIP func(int) func(http.Handler) http.Handler) {
 	r.Route("/auth", func(r chi.Router) {
-		r.With(httprate.Limit(1, 1*time.Minute)).Post("/send-otp", auth.SendOTP)
+		r.With(perIP(5)).Post("/send-otp", auth.SendOTP)
 		r.Post("/verify-otp", auth.VerifyOTP)
 		r.Get("/me", auth.Me)
 		r.Post("/logout", auth.Logout)
@@ -59,10 +78,4 @@ func main() {
 		SessionEmail:   auth.SessionEmail,
 		TrustedProxies: env.TrustedProxies,
 	}).Routes)
-
-	port := os.Getenv("PORT")
-	log.Printf("🍊 Server is starting on port %s", port)
-	if err := http.ListenAndServe(":"+port, r); err != nil {
-		log.Fatal(err)
-	}
 }
