@@ -1,0 +1,235 @@
+openapi: 3.1.0
+info:
+  title: KatanaID Normalization API
+  version: 0.1.0-draft
+  description: Messy human text in, structured JSON out. Draft contract; see DESIGN.md.
+servers:
+  - url: https://api.katanaid.com
+security:
+  - apiKey: []
+paths:
+  /v1/normalizers:
+    get:
+      operationId: listNormalizers
+      summary: List available normalizers
+      responses:
+        "200":
+          description: Normalizers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [normalizers]
+                properties:
+                  normalizers:
+                    type: array
+                    items: { $ref: "#/components/schemas/Descriptor" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/normalizers/{id}:
+    get:
+      operationId: getNormalizer
+      summary: Get one normalizer's descriptor
+      parameters: [{ $ref: "#/components/parameters/NormalizerId" }]
+      responses:
+        "200":
+          description: Descriptor
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Descriptor" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/normalize/{id}:
+    post:
+      operationId: normalize
+      summary: Normalize one input
+      parameters: [{ $ref: "#/components/parameters/NormalizerId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NormalizeRequest" }
+            examples:
+              datetimeVi:
+                value:
+                  input: "thứ 2 tuần sau lúc 3h chiều"
+                  context: { reference_time: "2026-12-16T17:00:00+07:00", timezone: "Asia/Ho_Chi_Minh", locales: [vi, en] }
+                  options: { prefer: future }
+      responses:
+        "200":
+          description: Normalized. Check status; unparsed input is still a 200.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NormalizeResponse" }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/normalize/{id}/batch:
+    post:
+      operationId: normalizeBatch
+      summary: Normalize up to 100 inputs sharing context and options
+      parameters: [{ $ref: "#/components/parameters/NormalizerId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [input]
+                    properties:
+                      id: { type: string, description: Caller's id, echoed back }
+                      input: { $ref: "#/components/schemas/Input" }
+                context: { $ref: "#/components/schemas/Context" }
+                options: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: One result per item, in request order
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items:
+                      allOf:
+                        - type: object
+                          properties: { id: { type: string } }
+                        - $ref: "#/components/schemas/NormalizeResponse"
+        default: { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: "API key, e.g. ktn_..."
+  parameters:
+    NormalizerId:
+      name: id
+      in: path
+      required: true
+      description: "Normalizer id, e.g. datetime. Custom ones later: custom/<slug>"
+      schema: { type: string, pattern: "^[a-z0-9_]+(/[a-z0-9_-]+)?$" }
+  responses:
+    Problem:
+      description: Error (RFC 9457)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Input:
+      type: string
+      minLength: 1
+      maxLength: 2000
+    Context:
+      type: object
+      description: Fields any normalizer may use
+      properties:
+        reference_time: { type: string, format: date-time, description: Defaults to now }
+        timezone: { type: string, description: IANA zone, defaults to UTC, example: Asia/Ho_Chi_Minh }
+        locales:
+          type: array
+          items: { type: string, enum: [vi, en] }
+          description: Language hints; auto-detect if omitted
+        country: { type: string, pattern: "^[A-Z]{2}$" }
+    NormalizeRequest:
+      type: object
+      required: [input]
+      properties:
+        input: { $ref: "#/components/schemas/Input" }
+        context: { $ref: "#/components/schemas/Context" }
+        options:
+          type: object
+          additionalProperties: true
+          description: Per-normalizer, validated against its options schema
+    NormalizeResponse:
+      type: object
+      required: [normalizer, version, status, confidence, meta]
+      properties:
+        normalizer: { type: string }
+        version: { type: string }
+        status: { type: string, enum: [ok, partial, unparsed] }
+        result:
+          description: Per-normalizer, validated against its result schema. Null when unparsed.
+          oneOf:
+            - { $ref: "#/components/schemas/DatetimeResult" }
+            - { type: "null" }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+        alternatives:
+          type: array
+          items:
+            type: object
+            required: [result, confidence]
+            properties:
+              result: {}
+              confidence: { type: number, minimum: 0, maximum: 1 }
+        spans:
+          type: array
+          description: Parts of the input that were used. Offsets count Unicode code points.
+          items:
+            type: object
+            required: [start, end, text]
+            properties:
+              start: { type: integer, minimum: 0 }
+              end: { type: integer, minimum: 0 }
+              text: { type: string }
+        warnings: { type: array, items: { type: string } }
+        meta:
+          type: object
+          required: [engine, cached, request_id]
+          properties:
+            engine: { type: string, enum: [rules, model] }
+            cached: { type: boolean }
+            latency_ms: { type: number }
+            request_id: { type: string }
+    DatetimeResult:
+      type: object
+      required: [type, timezone]
+      properties:
+        type: { type: string, enum: [instant, date, range, duration] }
+        start: { type: string, description: "RFC 3339 date-time, or YYYY-MM-DD for type date" }
+        end: { type: string, description: "Range only, exclusive" }
+        duration: { type: string, description: "Duration only, ISO 8601, e.g. PT2H" }
+        granularity: { type: string, enum: [second, minute, hour, day, week, month, year] }
+        timezone: { type: string }
+        language: { type: string, enum: [vi, en] }
+    DatetimeOptions:
+      type: object
+      additionalProperties: false
+      properties:
+        prefer: { type: string, enum: [future, past, nearest], default: future }
+        week_start: { type: string, enum: [monday, sunday], default: monday }
+        version: { type: string, description: Pin a normalizer version }
+    Descriptor:
+      type: object
+      required: [id, version, description, options_schema, result_schema]
+      properties:
+        id: { type: string }
+        version: { type: string }
+        description: { type: string }
+        options_schema: { type: object, description: JSON Schema }
+        result_schema: { type: object, description: JSON Schema }
+        examples:
+          type: array
+          items:
+            type: object
+            properties:
+              request: { $ref: "#/components/schemas/NormalizeRequest" }
+              response: { $ref: "#/components/schemas/NormalizeResponse" }
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code:
+          type: string
+          enum: [invalid_request, unknown_normalizer, input_too_long, unauthorized, rate_limited, internal]
+        request_id: { type: string }
