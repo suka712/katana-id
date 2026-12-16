@@ -67,16 +67,16 @@ Later, without changing the above: `POST /v1/normalizers` (schema + examples) cr
 | `type` | Fields | Example input |
 |---|---|---|
 | `instant` | `start` | "next Fri 3pm", "15h30 thứ 6" |
-| `date` | `start` (YYYY-MM-DD) | "ngày mai", "Dec 24" |
+| `date` | `start` (YYYY-MM-DD) | "ngày mai", "Dec 24", "in 3 days" |
 | `range` | `start`, `end` (end exclusive) | "cuối tháng", "từ 2 đến 4 giờ chiều" |
-| `duration` | `duration` (ISO 8601, e.g. `PT2H`) | "2 tiếng", "in 3 days" |
+| `duration` | `duration` (ISO 8601, e.g. `PT2H`) | "2 tiếng", "for 45 minutes" |
 
 Options: `prefer` (`future` default, `past`, `nearest`) for bare weekdays and times; `week_start` (`monday` default). Recurring times ("mỗi thứ 2") are out of scope for v1.
 
 How it reads unclear input:
 
 - "3h" with no part of the day leans towards waking hours (15:00). The other reading is in `alternatives`.
-- "in 3 days" is a `duration`, with the resolved date in `alternatives`. With a time ("in 3 days at 9am") it is an `instant`.
+- "in 3 days" is a `date` and "in 2 hours" an `instant`, counted from the reference time. The plain length is in `alternatives`.
 - "3/4" is day first unless `country` is `US`, or `country` is absent and the first locale is `en`. The swapped date is an alternative unless `country` is set.
 - Parts of the day ("tối mai") and whole periods ("tuần sau") are ranges.
 - Vietnamese works without accents too ("thu 2 tuan sau").

@@ -100,7 +100,7 @@ func TestPhrases(t *testing.T) {
 		{"thu 2 tuan sau luc 3h chieu", "instant 2026-12-21T15:00"},
 		{"toi mai 8h", "instant 2026-12-17T20:00"},
 		{"chu nhat tuan nay", "date 2026-12-20"},
-		{"3 thang sau", "duration P3M"},
+		{"3 thang sau", "date 2027-03-16"},
 		{"thu 3", "date 2026-12-22"},
 
 		// Lengths
@@ -111,7 +111,9 @@ func TestPhrases(t *testing.T) {
 		{"2h30m", "duration PT2H30M"},
 		{"2 and a half hours", "duration PT2H30M"},
 		{"1.5 hours", "duration PT1H30M"},
-		{"in 3 days", "duration P3D"},
+		{"in 3 days", "date 2026-12-19"},
+		{"3 ngày nữa", "date 2026-12-19"},
+		{"30 phút nữa", "instant 2026-12-16T17:30"},
 		{"2 hours ago", "instant 2026-12-16T15:00"},
 		{"2 tuần trước", "date 2026-12-02"},
 		{"3 ngày nữa lúc 9h sáng", "instant 2026-12-19T09:00"},
@@ -198,7 +200,7 @@ func TestAlternatives(t *testing.T) {
 		{"3h", "instant 2026-12-17T03:00"},
 		{"next Fri 3pm", "instant 2026-12-25T15:00"},
 		{"3/4/2027", "date 2027-03-04"},
-		{"in 3 days", "date 2026-12-19"},
+		{"in 3 days", "duration P3D"},
 		{"thang sau", "range 2027-06-01 2027-07-01"},
 		{"2 giờ 30 phút", "duration PT2H30M"},
 	}

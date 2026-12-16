@@ -649,9 +649,9 @@ func (r *resolver) length(p *parts, out *resolved) {
 	case plain:
 		one(duration, 0.97)
 	case ahead:
-		// The contract files "in 3 days" under durations; the moment itself is the other reading.
-		one(duration, 0.6)
-		one(point, 0.4)
+		// People asking for "in 3 days" want the day. The bare length stays available.
+		one(point, 0.9)
+		one(duration, 0.1)
 	case back:
 		one(point, 0.95)
 	case windowAhead, windowBack:
