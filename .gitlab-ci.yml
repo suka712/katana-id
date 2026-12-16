@@ -1,5 +1,5 @@
-# Checks only. Deploy jobs come with the AWS move.
-stages: [check]
+# Checks everything, and builds the server image on main. Deploying is manual: infra/README.md.
+stages: [check, image]
 
 server:
   stage: check
@@ -40,3 +40,16 @@ client-lint:
   allow_failure: true
   script:
     - pnpm run lint
+
+server-image:
+  stage: image
+  image: docker:28
+  services: [docker:28-dind]
+  variables:
+    IMAGE: $CI_REGISTRY_IMAGE/server:$CI_COMMIT_SHA
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker build -t "$IMAGE" server
+    - docker push "$IMAGE"

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/httprate"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -35,6 +36,19 @@ type meResponse struct {
 type Handler struct {
 	Queries     *gendb.Queries
 	EmailClient *resend.Client
+	sendLimit   *httprate.RateLimiter
+	verifyLimit *httprate.RateLimiter
+}
+
+// NewHandler sets limits per email address, on top of the per-IP ones in main.
+// They stop one inbox being flooded, and a six-digit code being guessed from many IPs.
+func NewHandler(queries *gendb.Queries, email *resend.Client) *Handler {
+	return &Handler{
+		Queries:     queries,
+		EmailClient: email,
+		sendLimit:   httprate.NewRateLimiter(1, time.Minute),
+		verifyLimit: httprate.NewRateLimiter(5, 5*time.Minute),
+	}
 }
 
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +125,11 @@ func (h *Handler) SendOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.sendLimit.OnLimit(w, r, strings.ToLower(req.Email)) {
+		httputil.WriteJSON(w, http.StatusTooManyRequests, httputil.ErrorResponse{Error: "Too many attempts. Please wait and try again."})
+		return
+	}
+
 	otp, err := genOTP()
 	if err != nil {
 		httputil.WriteJSON(w, http.StatusInternalServerError, httputil.ErrorResponse{Error: "Something went wrong"})
@@ -153,6 +172,11 @@ func (h *Handler) VerifyOTP(w http.ResponseWriter, r *http.Request) {
 
 	if !emailRegex.MatchString(req.Email) {
 		httputil.WriteJSON(w, http.StatusBadRequest, httputil.ErrorResponse{Error: "Invalid email"})
+		return
+	}
+
+	if h.verifyLimit.OnLimit(w, r, strings.ToLower(req.Email)) {
+		httputil.WriteJSON(w, http.StatusTooManyRequests, httputil.ErrorResponse{Error: "Too many attempts. Please wait and try again."})
 		return
 	}
 
