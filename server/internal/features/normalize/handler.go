@@ -2,8 +2,6 @@ package normalize
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,10 +29,21 @@ const (
 
 var countryRegex = regexp.MustCompile(`^[A-Z]{2}$`)
 
+// ErrUnknownKey is returned by Config.LookupKey for keys that don't exist or were revoked.
+var ErrUnknownKey = errors.New("unknown API key")
+
+// Key is an accepted API key.
+type Key struct {
+	ID         string
+	DailyLimit int
+}
+
 type Config struct {
 	Normalizers []Normalizer
 	// SessionEmail returns the signed-in user's email, or false for anonymous callers.
 	SessionEmail func(*http.Request) (string, bool)
+	// LookupKey checks an API key. Errors other than ErrUnknownKey are internal.
+	LookupKey func(ctx context.Context, key string) (Key, error)
 	// TrustedProxies is how many proxies in front of the server append to X-Forwarded-For.
 	TrustedProxies int
 }
@@ -43,8 +52,13 @@ type Handler struct {
 	byID         map[string]Normalizer
 	descriptors  []Descriptor
 	sessionEmail func(*http.Request) (string, bool)
+	lookupKey    func(context.Context, string) (Key, error)
 	limits       *limits
 	now          func() time.Time
+}
+
+func invalid(detail string) *httputil.Problem {
+	return httputil.NewProblem(http.StatusBadRequest, "invalid_request", detail)
 }
 
 func NewHandler(cfg Config) *Handler {
@@ -52,6 +66,7 @@ func NewHandler(cfg Config) *Handler {
 		byID:         map[string]Normalizer{},
 		descriptors:  []Descriptor{},
 		sessionEmail: cfg.SessionEmail,
+		lookupKey:    cfg.LookupKey,
 		limits:       newLimits(cfg.TrustedProxies),
 		now:          time.Now,
 	}
@@ -120,24 +135,24 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	n, p := h.lookup(r)
 	if p != nil {
-		p.write(w, newRequestID())
+		p.Write(w, httputil.NewRequestID())
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, n.Descriptor())
 }
 
 func (h *Handler) Normalize(w http.ResponseWriter, r *http.Request) {
-	id := newRequestID()
+	id := httputil.NewRequestID()
 	res, p := h.single(w, r, id)
 	if p != nil {
-		p.write(w, id)
+		p.Write(w, id)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, res)
 }
 
-func (h *Handler) single(w http.ResponseWriter, r *http.Request, requestID string) (*response, *Problem) {
-	n, email, p := h.open(r)
+func (h *Handler) single(w http.ResponseWriter, r *http.Request, requestID string) (*response, *httputil.Problem) {
+	n, who, p := h.open(r)
 	if p != nil {
 		return nil, p
 	}
@@ -153,24 +168,24 @@ func (h *Handler) single(w http.ResponseWriter, r *http.Request, requestID strin
 		return nil, p
 	}
 	// Counted after validation, so malformed requests don't use up free tries.
-	if h.limits.exceeded(w, r, email, 1) {
-		return nil, limited(email)
+	if h.limits.exceeded(w, r, who, 1) {
+		return nil, limited(who)
 	}
 	return run(r.Context(), n, Request{Input: *body.Input, Context: c, Options: body.Options}, requestID)
 }
 
 func (h *Handler) Batch(w http.ResponseWriter, r *http.Request) {
-	id := newRequestID()
+	id := httputil.NewRequestID()
 	res, p := h.batch(w, r, id)
 	if p != nil {
-		p.write(w, id)
+		p.Write(w, id)
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"results": res})
 }
 
-func (h *Handler) batch(w http.ResponseWriter, r *http.Request, requestID string) ([]*response, *Problem) {
-	n, email, p := h.open(r)
+func (h *Handler) batch(w http.ResponseWriter, r *http.Request, requestID string) ([]*response, *httputil.Problem) {
+	n, who, p := h.open(r)
 	if p != nil {
 		return nil, p
 	}
@@ -191,8 +206,8 @@ func (h *Handler) batch(w http.ResponseWriter, r *http.Request, requestID string
 	if p != nil {
 		return nil, p
 	}
-	if h.limits.exceeded(w, r, email, len(body.Items)) {
-		return nil, limited(email)
+	if h.limits.exceeded(w, r, who, len(body.Items)) {
+		return nil, limited(who)
 	}
 	results := make([]*response, len(body.Items))
 	for i, item := range body.Items {
@@ -206,41 +221,57 @@ func (h *Handler) batch(w http.ResponseWriter, r *http.Request, requestID string
 	return results, nil
 }
 
-// open finds the normalizer and identifies the caller. An empty email means anonymous.
-func (h *Handler) open(r *http.Request) (Normalizer, string, *Problem) {
+// open finds the normalizer and identifies the caller.
+func (h *Handler) open(r *http.Request) (Normalizer, caller, *httputil.Problem) {
 	n, p := h.lookup(r)
 	if p != nil {
-		return nil, "", p
+		return nil, caller{}, p
 	}
-	// No API keys have been issued yet, so any key is a wrong one. Say so rather
-	// than quietly treating the caller as anonymous.
-	if r.Header.Get("Authorization") != "" {
-		return nil, "", problem(http.StatusUnauthorized, "unauthorized", "Unknown API key.")
+	// A bad key is an error even for a signed-in user: falling back to another
+	// identity would hide the mistake until that identity's limit ran out.
+	if header := r.Header.Get("Authorization"); header != "" {
+		scheme, token, _ := strings.Cut(header, " ")
+		if !strings.EqualFold(scheme, "Bearer") || h.lookupKey == nil {
+			return nil, caller{}, unauthorized()
+		}
+		key, err := h.lookupKey(r.Context(), strings.TrimSpace(token))
+		if errors.Is(err, ErrUnknownKey) {
+			return nil, caller{}, unauthorized()
+		}
+		if err != nil {
+			log.Printf("API key lookup: %v", err)
+			return nil, caller{}, httputil.NewProblem(http.StatusInternalServerError, "internal", "Something went wrong.")
+		}
+		return n, caller{key: &key}, nil
 	}
 	if h.sessionEmail != nil {
 		if email, ok := h.sessionEmail(r); ok {
-			return n, email, nil
+			return n, caller{email: email}, nil
 		}
 	}
-	return n, "", nil
+	return n, caller{}, nil
 }
 
-func (h *Handler) lookup(r *http.Request) (Normalizer, *Problem) {
+func unauthorized() *httputil.Problem {
+	return httputil.NewProblem(http.StatusUnauthorized, "unauthorized", "Unknown or revoked API key.")
+}
+
+func (h *Handler) lookup(r *http.Request) (Normalizer, *httputil.Problem) {
 	n, ok := h.byID[chi.URLParam(r, "id")]
 	if !ok {
-		return nil, problem(http.StatusNotFound, "unknown_normalizer", "No normalizer has this id. See GET /v1/normalizers.")
+		return nil, httputil.NewProblem(http.StatusNotFound, "unknown_normalizer", "No normalizer has this id. See GET /v1/normalizers.")
 	}
 	return n, nil
 }
 
-func limited(email string) *Problem {
-	if email == "" {
-		return problem(http.StatusTooManyRequests, "rate_limited", "That's all the free tries for today. Sign in to keep going.")
+func limited(who caller) *httputil.Problem {
+	if who == (caller{}) {
+		return httputil.NewProblem(http.StatusTooManyRequests, "rate_limited", "That's all the free tries for today. Sign in to keep going.")
 	}
-	return problem(http.StatusTooManyRequests, "rate_limited", "Daily limit reached.")
+	return httputil.NewProblem(http.StatusTooManyRequests, "rate_limited", "Daily limit reached.")
 }
 
-func run(ctx context.Context, n Normalizer, req Request, requestID string) (*response, *Problem) {
+func run(ctx context.Context, n Normalizer, req Request, requestID string) (*response, *httputil.Problem) {
 	start := time.Now()
 	out, err := n.Normalize(ctx, req)
 	elapsed := time.Since(start)
@@ -250,7 +281,7 @@ func run(ctx context.Context, n Normalizer, req Request, requestID string) (*res
 			return nil, invalid(bad.Detail)
 		}
 		log.Printf("normalize %s %s: %v", n.Descriptor().ID, requestID, err)
-		return nil, problem(http.StatusInternalServerError, "internal", "Something went wrong.")
+		return nil, httputil.NewProblem(http.StatusInternalServerError, "internal", "Something went wrong.")
 	}
 	d := n.Descriptor()
 	res := &response{
@@ -281,7 +312,7 @@ func run(ctx context.Context, n Normalizer, req Request, requestID string) (*res
 	return res, nil
 }
 
-func decode(w http.ResponseWriter, r *http.Request, limit int64, into any) *Problem {
+func decode(w http.ResponseWriter, r *http.Request, limit int64, into any) *httputil.Problem {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	err := dec.Decode(into)
 	if err == nil {
@@ -294,23 +325,23 @@ func decode(w http.ResponseWriter, r *http.Request, limit int64, into any) *Prob
 	case err == nil:
 		return nil
 	case errors.As(err, &tooBig):
-		return problem(http.StatusRequestEntityTooLarge, "input_too_long", "Request body is too large.")
+		return httputil.NewProblem(http.StatusRequestEntityTooLarge, "input_too_long", "Request body is too large.")
 	default:
 		return invalid("Request body is not valid JSON for this endpoint.")
 	}
 }
 
-func checkInput(input *string) *Problem {
+func checkInput(input *string) *httputil.Problem {
 	if input == nil || strings.TrimSpace(*input) == "" {
 		return invalid("input is required.")
 	}
 	if utf8.RuneCountInString(*input) > maxInputRunes {
-		return problem(http.StatusRequestEntityTooLarge, "input_too_long", fmt.Sprintf("input is longer than %d characters.", maxInputRunes))
+		return httputil.NewProblem(http.StatusRequestEntityTooLarge, "input_too_long", fmt.Sprintf("input is longer than %d characters.", maxInputRunes))
 	}
 	return nil
 }
 
-func (h *Handler) resolveContext(b contextBody) (Context, *Problem) {
+func (h *Handler) resolveContext(b contextBody) (Context, *httputil.Problem) {
 	c := Context{Reference: h.now(), Location: time.UTC, Locales: b.Locales}
 	if b.Timezone != nil {
 		// LoadLocation also accepts "" and "Local", which would leak the server's zone.
@@ -340,10 +371,4 @@ func (h *Handler) resolveContext(b contextBody) (Context, *Problem) {
 	}
 	c.Reference = c.Reference.In(c.Location)
 	return c, nil
-}
-
-func newRequestID() string {
-	var b [8]byte
-	rand.Read(b[:]) // never fails since Go 1.24
-	return "req_" + hex.EncodeToString(b[:])
 }

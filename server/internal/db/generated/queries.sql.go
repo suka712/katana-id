@@ -11,6 +11,56 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countActiveAPIKeys = `-- name: CountActiveAPIKeys :one
+SELECT COUNT(*) FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL
+`
+
+func (q *Queries) CountActiveAPIKeys(ctx context.Context, userID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveAPIKeys, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const createAPIKey = `-- name: CreateAPIKey :one
+INSERT INTO api_keys (user_id, name, prefix, key_hash)
+VALUES ($1, $2, $3, $4)
+RETURNING id, name, prefix, daily_limit, created_at
+`
+
+type CreateAPIKeyParams struct {
+	UserID  pgtype.UUID
+	Name    string
+	Prefix  string
+	KeyHash []byte
+}
+
+type CreateAPIKeyRow struct {
+	ID         pgtype.UUID
+	Name       string
+	Prefix     string
+	DailyLimit int32
+	CreatedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (CreateAPIKeyRow, error) {
+	row := q.db.QueryRow(ctx, createAPIKey,
+		arg.UserID,
+		arg.Name,
+		arg.Prefix,
+		arg.KeyHash,
+	)
+	var i CreateAPIKeyRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Prefix,
+		&i.DailyLimit,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const createOTP = `-- name: CreateOTP :exec
 INSERT INTO otps (email, otp, expires_at)
 VALUES ($1, $2, $3)
@@ -111,6 +161,22 @@ func (q *Queries) DeleteSessionByToken(ctx context.Context, token pgtype.UUID) e
 	return err
 }
 
+const getActiveAPIKey = `-- name: GetActiveAPIKey :one
+SELECT id, daily_limit FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL
+`
+
+type GetActiveAPIKeyRow struct {
+	ID         pgtype.UUID
+	DailyLimit int32
+}
+
+func (q *Queries) GetActiveAPIKey(ctx context.Context, keyHash []byte) (GetActiveAPIKeyRow, error) {
+	row := q.db.QueryRow(ctx, getActiveAPIKey, keyHash)
+	var i GetActiveAPIKeyRow
+	err := row.Scan(&i.ID, &i.DailyLimit)
+	return i, err
+}
+
 const getOTPByEmail = `-- name: GetOTPByEmail :one
 SELECT id, email, otp, expires_at FROM otps WHERE email = $1 AND expires_at > NOW() ORDER BY expires_at DESC LIMIT 1
 `
@@ -152,4 +218,87 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listAPIKeys = `-- name: ListAPIKeys :many
+SELECT k.id, k.name, k.prefix, k.daily_limit, k.created_at, k.last_used_at
+FROM api_keys k JOIN users u ON u.id = k.user_id
+WHERE u.email = $1 AND k.revoked_at IS NULL
+ORDER BY k.created_at DESC
+`
+
+type ListAPIKeysRow struct {
+	ID         pgtype.UUID
+	Name       string
+	Prefix     string
+	DailyLimit int32
+	CreatedAt  pgtype.Timestamptz
+	LastUsedAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListAPIKeys(ctx context.Context, email string) ([]ListAPIKeysRow, error) {
+	rows, err := q.db.Query(ctx, listAPIKeys, email)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAPIKeysRow
+	for rows.Next() {
+		var i ListAPIKeysRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Prefix,
+			&i.DailyLimit,
+			&i.CreatedAt,
+			&i.LastUsedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockUserByEmail = `-- name: LockUserByEmail :one
+SELECT id FROM users WHERE email = $1 FOR UPDATE
+`
+
+func (q *Queries) LockUserByEmail(ctx context.Context, email string) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockUserByEmail, email)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const revokeAPIKey = `-- name: RevokeAPIKey :execrows
+UPDATE api_keys k SET revoked_at = NOW()
+FROM users u
+WHERE k.id = $1 AND u.id = k.user_id AND u.email = $2 AND k.revoked_at IS NULL
+`
+
+type RevokeAPIKeyParams struct {
+	ID    pgtype.UUID
+	Email string
+}
+
+func (q *Queries) RevokeAPIKey(ctx context.Context, arg RevokeAPIKeyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeAPIKey, arg.ID, arg.Email)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const touchAPIKey = `-- name: TouchAPIKey :exec
+UPDATE api_keys SET last_used_at = NOW()
+WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 minute')
+`
+
+func (q *Queries) TouchAPIKey(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, touchAPIKey, id)
+	return err
 }

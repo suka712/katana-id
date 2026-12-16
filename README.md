@@ -64,6 +64,13 @@ cp .env.example .env  # configure DB_URL, PORT, RESEND_API_KEY, ALLOWED_ORIGINS
 go run ./cmd/server
 ```
 
+Tests that need a database are skipped unless `TEST_DB_URL` points at a disposable one:
+
+```bash
+createdb katana_test
+TEST_DB_URL="postgres://localhost:5432/katana_test?sslmode=disable" go test ./...
+```
+
 ### Frontend
 
 ```bash

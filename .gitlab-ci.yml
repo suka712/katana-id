@@ -4,8 +4,12 @@ stages: [check, image]
 server:
   stage: check
   image: golang:1.25
+  services: ["postgres:17"]
   variables:
     GOPATH: $CI_PROJECT_DIR/.go
+    POSTGRES_DB: test
+    POSTGRES_HOST_AUTH_METHOD: trust
+    TEST_DB_URL: postgres://postgres@postgres:5432/test?sslmode=disable
   cache:
     key: go-$CI_COMMIT_REF_SLUG
     paths: [.go/pkg/mod]

@@ -102,8 +102,68 @@ paths:
                           properties: { id: { type: string } }
                         - $ref: "#/components/schemas/NormalizeResponse"
         default: { $ref: "#/components/responses/Problem" }
+  /v1/api-keys:
+    get:
+      operationId: listApiKeys
+      summary: List your active API keys, newest first
+      security: [{ session: [] }]
+      responses:
+        "200":
+          description: Keys, without their secret part
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    items: { $ref: "#/components/schemas/ApiKey" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createApiKey
+      summary: Create an API key
+      description: The key is only returned here. Up to 5 active keys, and 10 creations a day.
+      security: [{ session: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 50 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ApiKey"
+                  - type: object
+                    required: [key]
+                    properties:
+                      key: { type: string, description: The full key. Store it now. }
+        default: { $ref: "#/components/responses/Problem" }
+  /v1/api-keys/{id}:
+    delete:
+      operationId: revokeApiKey
+      summary: Revoke an API key, effective on its next request
+      security: [{ session: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Revoked }
+        default: { $ref: "#/components/responses/Problem" }
 components:
   securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: session
+      description: Set by signing in on the site. API keys can't manage API keys.
     apiKey:
       type: http
       scheme: bearer
@@ -122,6 +182,16 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
   schemas:
+    ApiKey:
+      type: object
+      required: [id, name, prefix, daily_limit, created_at, last_used_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        prefix: { type: string, description: "Start of the key, to tell keys apart" }
+        daily_limit: { type: integer, description: Inputs per day }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time, description: Accurate to about a minute }
     Input:
       type: string
       minLength: 1
@@ -231,5 +301,5 @@ components:
         detail: { type: string }
         code:
           type: string
-          enum: [invalid_request, unknown_normalizer, input_too_long, unauthorized, rate_limited, internal]
+          enum: [invalid_request, unknown_normalizer, input_too_long, unauthorized, rate_limited, key_limit_reached, not_found, internal]
         request_id: { type: string }
