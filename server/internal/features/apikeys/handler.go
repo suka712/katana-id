@@ -43,7 +43,7 @@ type Handler struct {
 	pool         *pgxpool.Pool
 	queries      *gendb.Queries
 	sessionEmail func(*http.Request) (string, bool)
-	// creates stops someone resetting their daily limit by replacing their key over and over.
+	// creates keeps someone from filling the table by replacing their key over and over.
 	creates *httprate.RateLimiter
 }
 
@@ -198,7 +198,7 @@ func (h *Handler) Lookup(ctx context.Context, key string) (normalize.Key, error)
 	if err := h.queries.TouchAPIKey(ctx, row.ID); err != nil {
 		log.Printf("API key last used: %v", err) // not worth failing the request
 	}
-	return normalize.Key{ID: row.ID.String(), DailyLimit: int(row.DailyLimit)}, nil
+	return normalize.Key{ID: row.ID.String(), AccountID: row.UserID.String(), DailyLimit: int(row.DailyLimit)}, nil
 }
 
 // hash needs no salt or slow function: keys are random, so there is nothing to guess.

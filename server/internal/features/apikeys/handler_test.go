@@ -190,6 +190,37 @@ func TestDailyLimitPerKey(t *testing.T) {
 	}
 }
 
+func TestAccountLimitSpansKeys(t *testing.T) {
+	a := newApp(t)
+	email := a.user()
+	id, first := a.create(email, "first")
+	batch := `{"items":[` + strings.Repeat(`{"input":"mai"},`, 99) + `{"input":"mai"}]}`
+	send := func(key string, want int, left string) {
+		t.Helper()
+		code, body, header := a.do("POST", "/v1/normalize/datetime/batch", batch, "Authorization", "Bearer "+key)
+		if code != want || header.Get("X-RateLimit-Remaining") != left {
+			t.Fatalf("got %d with %s left, want %d with %s: %v", code, header.Get("X-RateLimit-Remaining"), want, left, body["code"])
+		}
+	}
+	for i := range 6 {
+		send(first, 200, fmt.Sprint(900-100*i))
+	}
+	// Replacing the key doesn't give the account a fresh allowance.
+	if code, _, _ := a.do("DELETE", "/v1/api-keys/"+id, "", "X-Test-Email", email); code != 204 {
+		t.Fatalf("revoke: %d", code)
+	}
+	_, second := a.create(email, "second")
+	for i := range 4 {
+		send(second, 200, fmt.Sprint(300-100*i))
+	}
+	send(second, 429, "0")
+	_, third := a.create(email, "third")
+	send(third, 429, "0")
+
+	_, other := a.create(a.user(), "someone else")
+	send(other, 200, "900")
+}
+
 func TestBadKeys(t *testing.T) {
 	a := newApp(t)
 	email := a.user()

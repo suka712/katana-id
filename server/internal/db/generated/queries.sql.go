@@ -162,18 +162,19 @@ func (q *Queries) DeleteSessionByToken(ctx context.Context, token pgtype.UUID) e
 }
 
 const getActiveAPIKey = `-- name: GetActiveAPIKey :one
-SELECT id, daily_limit FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL
+SELECT id, user_id, daily_limit FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL
 `
 
 type GetActiveAPIKeyRow struct {
 	ID         pgtype.UUID
+	UserID     pgtype.UUID
 	DailyLimit int32
 }
 
 func (q *Queries) GetActiveAPIKey(ctx context.Context, keyHash []byte) (GetActiveAPIKeyRow, error) {
 	row := q.db.QueryRow(ctx, getActiveAPIKey, keyHash)
 	var i GetActiveAPIKeyRow
-	err := row.Scan(&i.ID, &i.DailyLimit)
+	err := row.Scan(&i.ID, &i.UserID, &i.DailyLimit)
 	return i, err
 }
 

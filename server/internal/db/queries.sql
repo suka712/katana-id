@@ -55,7 +55,7 @@ FROM users u
 WHERE k.id = $1 AND u.id = k.user_id AND u.email = $2 AND k.revoked_at IS NULL;
 
 -- name: GetActiveAPIKey :one
-SELECT id, daily_limit FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL;
+SELECT id, user_id, daily_limit FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL;
 
 -- name: TouchAPIKey :exec
 UPDATE api_keys SET last_used_at = NOW()

@@ -189,7 +189,7 @@ components:
         id: { type: string, format: uuid }
         name: { type: string }
         prefix: { type: string, description: "Start of the key, to tell keys apart" }
-        daily_limit: { type: integer, description: Inputs per day }
+        daily_limit: { type: integer, description: "Inputs per day for this key. All of a user's keys also share 1,000 a day." }
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time, description: Accurate to about a minute }
     Input:

@@ -35,6 +35,7 @@ var ErrUnknownKey = errors.New("unknown API key")
 // Key is an accepted API key.
 type Key struct {
 	ID         string
+	AccountID  string
 	DailyLimit int
 }
 
