@@ -1,154 +1,73 @@
 import { useState } from "react";
-import { Menu, X, Globe } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Menu, X } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useScrollNavbar } from "@/hooks/useScrollNavbar";
 import { useAuth } from "@/hooks/useAuth";
-import { NavigationMenu, NavigationMenuContent, NavigationMenuItem, NavigationMenuLink, NavigationMenuList, NavigationMenuTrigger } from "../ui/navigation-menu";
-import { Button } from "../ui/button";
+import { cn } from "@/lib/utils";
 import logo from "/logo.svg";
 
+const LINKS = [
+  { label: "Playground", href: "/#playground" },
+  { label: "What it reads", href: "/#presets" },
+  { label: "API", href: "/#api" },
+  { label: "Docs", href: "https://docs.katanaid.com/" },
+];
+
+const focus = "rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white";
+
 const NavBar = () => {
-  const navigate = useNavigate();
-  const { showNavbar } = useScrollNavbar();
+  const { showNavbar: scrolled } = useScrollNavbar();
   const { user, isLoading, signOut } = useAuth();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  const account = isLoading ? null : user ? (
+    <button type="button" onClick={() => signOut()} className={cn("cursor-pointer hover:text-rim", focus)}>
+      Sign out
+    </button>
+  ) : (
+    <Link to="/signin" className={cn("hover:text-rim", focus)}>
+      Sign in
+    </Link>
+  );
 
   return (
-    <header className="sticky top-0 z-50 transition-all duration-300">
-      {/* Translucent backdrop without bottom border */}
-      <div className="absolute inset-0 bg-zinc-950/80 backdrop-blur-md pointer-events-none" />
-
-      <nav
-        className={`relative flex items-center justify-between mx-auto max-w-7xl px-6 py-3.5 transition-all duration-500 ${
-          showNavbar ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-2 pointer-events-none"
-        }`}
-      >
-        {/* Brand Logo & Name */}
-        <div className="flex items-center gap-3 cursor-pointer group" onClick={() => navigate("/")}>
-          <img src={logo} className="p-0.5 hover:bg-accent/90 rounded-md transition-all" />
-          <span className="font-heading text-xl font-bold tracking-tight text-white group-hover:text-zinc-300 transition-colors">
-            KatanaID
-          </span>
-        </div>
-
-        {/* Desktop Navigation Links */}
-        <div className="hidden lg:flex items-center gap-1 bg-zinc-900/60 border border-zinc-800 rounded-full px-2 py-1 backdrop-blur-md">
-          <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60" asChild>
-            <a href="/#playground">Playground</a>
-          </Button>
-          <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60" asChild>
-            <a href="/#presets">Presets</a>
-          </Button>
-          <Button variant="ghost" size="sm" className="rounded-full text-xs font-medium text-zinc-400 hover:text-white hover:bg-zinc-800/60" asChild>
-            <a href="https://docs.katanaid.com/" target="_blank" rel="noreferrer">
-              Docs
+    <header
+      className={cn(
+        "sticky top-0 z-50 -mb-16 font-text text-[0.9375rem] font-medium text-white transition-colors duration-300",
+        (scrolled || open) && "bg-ink/90 backdrop-blur-md",
+      )}
+    >
+      <nav className="mx-auto flex h-16 max-w-[1760px] items-center justify-between px-5 sm:px-10 lg:px-12">
+        <Link to="/" className={cn("flex items-center gap-2.5 text-xl font-semibold tracking-tight", focus)}>
+          <img src={logo} alt="" className="h-6 w-auto" />
+          KatanaID
+        </Link>
+        <div className="hidden items-center gap-9 md:flex">
+          {LINKS.map((l) => (
+            <a key={l.href} href={l.href} className={cn("hover:text-rim", focus)}>
+              {l.label}
             </a>
-          </Button>
+          ))}
         </div>
-
-        {/* Desktop Right Action Controls */}
-        <div className="hidden lg:flex items-center gap-3">
-          <NavigationMenu>
-            <NavigationMenuList>
-              <NavigationMenuItem>
-                <NavigationMenuTrigger className="bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 rounded-full h-9 px-3">
-                  <Globe className="w-4 h-4 text-zinc-400" />
-                </NavigationMenuTrigger>
-                <NavigationMenuContent>
-                  <div className="p-2 min-w-32 bg-zinc-900 border border-zinc-800 rounded-xl shadow-xl">
-                    <NavigationMenuLink asChild>
-                      <button className="block w-full px-3 py-1.5 text-xs rounded-lg hover:bg-zinc-800 text-left font-medium text-zinc-200">
-                        English
-                      </button>
-                    </NavigationMenuLink>
-                    <NavigationMenuLink asChild>
-                      <button className="block w-full px-3 py-1.5 text-xs rounded-lg hover:bg-zinc-800 text-left font-medium text-zinc-200">
-                        Vietnamese
-                      </button>
-                    </NavigationMenuLink>
-                  </div>
-                </NavigationMenuContent>
-              </NavigationMenuItem>
-            </NavigationMenuList>
-          </NavigationMenu>
-
-          {isLoading ? (
-            <div className="h-8 w-20 rounded-full bg-zinc-900/60 animate-pulse" />
-          ) : user ? (
-            <Button variant="secondary" size="sm" className="rounded-full text-xs font-medium cursor-pointer border border-zinc-800" onClick={() => signOut()}>
-              Sign out
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              onClick={() => navigate("/signin")}
-              className="rounded-full text-xs font-medium cursor-pointer bg-white text-zinc-950 hover:bg-zinc-200 transition-colors"
-            >
-              Sign in
-            </Button>
-          )}
-        </div>
-
-        {/* Mobile Hamburger Button */}
-        <div className="flex lg:hidden">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="rounded-full text-zinc-300"
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          >
-            {mobileMenuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
-          </Button>
-        </div>
+        <div className="hidden min-w-28 justify-end md:flex">{account}</div>
+        <button
+          type="button"
+          aria-label={open ? "Close menu" : "Open menu"}
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className={cn("-mr-2 p-2 md:hidden", focus)}
+        >
+          {open ? <X className="size-6" /> : <Menu className="size-6" />}
+        </button>
       </nav>
-
-      {/* Mobile Drawer */}
-      {mobileMenuOpen && (
-        <div className="lg:hidden relative z-50 bg-zinc-950/95 backdrop-blur-xl">
-          <div className="flex flex-col gap-1.5 px-6 py-4">
-            <Button variant="ghost" className="justify-start text-sm text-zinc-300" asChild>
-              <a href="/#playground" onClick={() => setMobileMenuOpen(false)}>Playground</a>
-            </Button>
-            <Button variant="ghost" className="justify-start text-sm text-zinc-300" asChild>
-              <a href="/#presets" onClick={() => setMobileMenuOpen(false)}>Presets</a>
-            </Button>
-            <Button variant="ghost" className="justify-start text-sm text-zinc-300" asChild>
-              <a href="https://docs.katanaid.com/">Docs</a>
-            </Button>
-            <div className="border-t border-zinc-800 my-2" />
-            <p className="text-xs text-zinc-500 px-3 font-mono">Language</p>
-            <Button variant="ghost" className="justify-start text-sm text-zinc-300">
-              English
-            </Button>
-            <Button variant="ghost" className="justify-start text-sm text-zinc-300">
-              Vietnamese
-            </Button>
-            <div className="border-t border-zinc-800 my-2" />
-            {isLoading ? (
-              <div className="w-full h-9 rounded-full bg-zinc-900/60 animate-pulse" />
-            ) : user ? (
-              <Button
-                className="w-full rounded-full"
-                variant="secondary"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  signOut();
-                }}
-              >
-                Sign out
-              </Button>
-            ) : (
-              <Button
-                className="w-full rounded-full bg-white text-zinc-950 hover:bg-zinc-200"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  navigate("/signin");
-                }}
-              >
-                Sign in
-              </Button>
-            )}
-          </div>
+      {open && (
+        <div className="flex flex-col gap-5 px-5 pb-7 pt-3 text-lg sm:px-10 md:hidden" onClick={() => setOpen(false)}>
+          {LINKS.map((l) => (
+            <a key={l.href} href={l.href} className={focus}>
+              {l.label}
+            </a>
+          ))}
+          {account}
         </div>
       )}
     </header>

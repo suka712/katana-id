@@ -15,15 +15,15 @@ export const PRESETS: Preset[] = [
     name: "Dates and times",
     Icon: CalendarClockIcon,
     live: true,
-    description: "Vietnamese and English phrases resolved against a reference time and time zone, including ranges and durations.",
-    example: { input: "thứ 2 tuần sau lúc 3h chiều", output: "ISO 8601 timestamp, +07:00" },
+    description: "Moments, days, ranges and durations, worked out for your time zone.",
+    example: { input: "thứ 2 tuần sau lúc 3h chiều", output: "2026-12-21T15:00:00+07:00" },
   },
   {
     id: "address_vn",
     name: "Vietnamese addresses",
     Icon: MapPinIcon,
     live: false,
-    description: "Street, ward and province, mapped from the pre-2025 province list to the current one.",
+    description: "Street, ward and province, with old province names updated to the 2025 map.",
     example: { input: "12 Nguyễn Huệ, P. Bến Nghé, Q.1, TP.HCM", output: "street, ward, province" },
   },
   {
@@ -31,7 +31,7 @@ export const PRESETS: Preset[] = [
     name: "Phone numbers",
     Icon: PhoneIcon,
     live: false,
-    description: "E.164 format, country and carrier.",
+    description: "International format, plus the country and carrier.",
     example: { input: "0912 345 678", output: "+84912345678" },
   },
   {

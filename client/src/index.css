@@ -43,6 +43,17 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
   --font-heading: 'DM Serif Display', serif;
+
+  /* Landing page */
+  --font-poster: 'Anton', 'Arial Narrow', sans-serif;
+  --font-script: 'Playfair Display', Georgia, serif;
+  --font-text: 'Be Vietnam Pro', system-ui, sans-serif;
+  --color-volt: #4a1df0;
+  --color-volt-deep: #1d0878;
+  --color-ink: #05020d;
+  --color-ink-raised: #100a24;
+  --color-rim: #b39dff;
+  --color-haze: #c4b9e8;
 }
 
 :root {
@@ -136,5 +147,63 @@
   .dark body {
     background-image: radial-gradient(rgba(129, 140, 248, 0.055) 1px, transparent 1px);
     background-size: 28px 28px;
+  }
+}
+
+/* Landing hero: violet field falling into black, with the katana in the middle. */
+.hero-field {
+  /* Sized by width and height, so the words never run under the copy below them. */
+  --poster: min(30vw, 17svh);
+  background:
+    linear-gradient(to bottom, transparent 52%, var(--color-ink) 98%),
+    radial-gradient(60% 70% at 50% 42%, #6a3dff 0%, transparent 70%),
+    linear-gradient(115deg, #3a12cf 0%, var(--color-volt) 45%, #3510c4 100%);
+}
+
+.hero-poster {
+  font-size: var(--poster);
+}
+
+/* Small screens: the blade starts just under the headline instead of crossing it. */
+.hero-katana {
+  top: calc(6.5rem + 2.9 * var(--poster));
+}
+
+@media (min-width: 64rem) {
+  .hero-field {
+    --poster: min(15.2vw, 31svh, 16.5rem);
+  }
+
+  .hero-katana {
+    top: 7svh;
+  }
+}
+
+/* One glint runs up the blade after load. The mask is the render itself. */
+.katana-glint {
+  mask: url('/katana.webp') center / 100% 100% no-repeat;
+  background: linear-gradient(to top, transparent 42%, rgb(255 255 255 / 0.85) 50%, transparent 58%) no-repeat 0 0 / 100% 300%;
+  background-position: 0 100%;
+  opacity: 0;
+  animation: glint 1.5s cubic-bezier(0.5, 0, 0.2, 1) 0.7s 1 both;
+}
+
+@keyframes glint {
+  0% {
+    opacity: 1;
+    background-position: 0 0%;
+  }
+  95% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    background-position: 0 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .katana-glint {
+    animation: none;
   }
 }
