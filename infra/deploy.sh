@@ -19,8 +19,11 @@ export ALLOWED_ORIGINS="${ALLOWED_ORIGINS:-https://katanaid.com,https://www.kata
 export TRUSTED_PROXIES="${TRUSTED_PROXIES:-1}"
 
 echo "Deploying $IMAGE to $SERVICE ($AWS_REGION)"
-# Piped, so secrets never show up in the process list. --query keeps them out of the output.
-VERSION="$(python3 -c '
+# A private file keeps secrets out of the process list (the AWS CLI can't read JSON from a pipe).
+# --query keeps them out of the output.
+INPUT="$(mktemp)"
+trap 'rm -f "$INPUT"' EXIT
+python3 -c '
 import json, os
 env = {k: os.environ[k] for k in ("DB_URL", "RESEND_API_KEY", "ALLOWED_ORIGINS", "TRUSTED_PROXIES")}
 env["PORT"] = "8080"
@@ -28,8 +31,10 @@ print(json.dumps({
     "serviceName": os.environ["SERVICE"],
     "containers": {"server": {"image": os.environ["IMAGE"], "environment": env, "ports": {"8080": "HTTP"}}},
     "publicEndpoint": {"containerName": "server", "containerPort": 8080, "healthCheck": {"path": "/health"}},
-}))' | aws lightsail create-container-service-deployment --cli-input-json file:///dev/stdin \
+}))' > "$INPUT"
+VERSION="$(aws lightsail create-container-service-deployment --cli-input-json "file://$INPUT" \
   --query containerService.nextDeployment.version --output text)"
+rm -f "$INPUT"
 
 echo "Deployment $VERSION started"
 for _ in $(seq 60); do

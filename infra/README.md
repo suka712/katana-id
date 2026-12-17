@@ -19,8 +19,8 @@ done
 aws lightsail create-container-service --service-name katana-api --power nano --scale 1
 
 # 3. The certificate. Prints a CNAME to add at the DNS host; it must stay there for renewals.
-aws lightsail create-certificate --certificate-name katana-api --domain-name api.katanaid.com
-aws lightsail get-certificates --certificate-name katana-api --include-certificate-details \
+aws lightsail create-certificate --certificate-name api-katanaid-com --domain-name api.katanaid.com
+aws lightsail get-certificates --certificate-name api-katanaid-com --include-certificate-details \
   --query 'certificates[0].certificateDetail.domainValidationRecords[].resourceRecord'
 
 # 4. First deploy
@@ -28,7 +28,7 @@ infra/deploy.sh
 
 # 5. Once the certificate is ISSUED, attach it and point api.katanaid.com (CNAME) at the service's host name
 aws lightsail update-container-service --service-name katana-api \
-  --public-domain-names '{"katana-api":["api.katanaid.com"]}'
+  --public-domain-names '{"api-katanaid-com":["api.katanaid.com"]}'
 ```
 
 `DB_URL` must be Neon's **direct** connection string (no `-pooler` in the host), because migrations hold a session lock. Remove `channel_binding=require` from it: the migration driver rejects it. Keep `sslmode=require`.
