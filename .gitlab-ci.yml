@@ -18,6 +18,27 @@ server:
     - go test ./...
     - go build ./...
 
+bench:
+  stage: check
+  image: golang:1.25
+  variables:
+    GOPATH: $CI_PROJECT_DIR/.go
+  cache:
+    key: go-$CI_COMMIT_REF_SLUG
+    paths: [.go/pkg/mod]
+    policy: pull
+  rules:
+    - changes: [server/**/*, bench/**/*, .gitlab-ci.yml]
+  # Exit 3 is a slowdown over 10%: a warning, since shared runners are noisy.
+  allow_failure:
+    exit_codes: [3]
+  script:
+    - sh bench/ci.sh
+  artifacts:
+    when: always
+    paths: [bench/ci/]
+    expire_in: 30 days
+
 client:
   stage: check
   image: node:22

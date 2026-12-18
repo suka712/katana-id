@@ -1,0 +1,49 @@
+// katana-bench measures KatanaID and records every run as a dated result file.
+//
+//	katana-bench keys    -dir DIR                  make a signing key and its JWKS for a test verifier
+//	katana-bench http    -keys DIR -url URL ...    open-loop load against an HTTP verify endpoint
+//	katana-bench micro   ...                       run the Go micro benchmarks and record them
+//	katana-bench report                            rebuild the results table in bench/README.md
+//	katana-bench compare OLD NEW                   exit 3 if NEW is over -threshold % slower (CI)
+//
+// See bench/README.md.
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+	}
+	cmds := map[string]func([]string) error{
+		"keys":    keysCmd,
+		"http":    httpCmd,
+		"micro":   microCmd,
+		"report":  reportCmd,
+		"compare": compareCmd,
+	}
+	run, ok := cmds[os.Args[1]]
+	if !ok {
+		usage()
+	}
+	if err := run(os.Args[2:]); err != nil {
+		fmt.Fprintln(os.Stderr, "katana-bench:", err)
+		if code, ok := err.(exitCode); ok {
+			os.Exit(int(code))
+		}
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "usage: katana-bench keys|http|micro|report|compare [flags]   (see bench/README.md)")
+	os.Exit(2)
+}
+
+// exitCode ends the program with a code other than 1.
+type exitCode int
+
+func (e exitCode) Error() string { return fmt.Sprintf("exit %d", int(e)) }
