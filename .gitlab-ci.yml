@@ -1,6 +1,13 @@
 # Checks everything; on main, builds the server image and deploys it. infra/README.md has the setup.
 stages: [check, image, deploy]
 
+# A runner failing before the script runs (an image pull refused for rate
+# limits, a lost machine) is not the change's fault: try again.
+default:
+  retry:
+    max: 2
+    when: [runner_system_failure, scheduler_failure, api_failure]
+
 server:
   stage: check
   image: golang:1.27
@@ -90,8 +97,11 @@ server-image:
   services: [docker:28-dind]
   variables:
     IMAGE: $CI_REGISTRY_IMAGE/server:$CI_COMMIT_SHA
+  # Only when the server could have changed: a deploy restarts it, which
+  # rotates its signing keys and ends every live agent token.
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: [server/**/*, infra/**/*, .gitlab-ci.yml]
   script:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
     - docker build -t "$IMAGE" server
@@ -110,6 +120,7 @@ deploy:
   needs: [server-image]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: [server/**/*, infra/**/*, .gitlab-ci.yml]
   # One deploy at a time, oldest first, so a slow one can't land after a newer one.
   resource_group: production
   environment:
