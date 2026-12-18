@@ -167,3 +167,31 @@ without being counted. Rows are kept 90 days.
 
 The stream is created by whichever of the two starts first, with its size;
 change it afterwards with the `nats` CLI.
+
+## 7. Rate limits
+
+An agent stuck in a loop can make thousands of calls a minute. The verifier
+can cap how fast each agent acts for each user, and how fast a user's agents
+act together:
+
+```sh
+katana-verifier ... -rate-agent 10/s:50 -rate-user 30/s
+# 429 {"active":false,"error":"rate_limited","retry_after_ms":180}  Retry-After: 1
+```
+
+A limit is a token bucket: `10/s:50` allows 10 requests a second, in bursts
+of up to 50 (`600/m` and `30/h` work too; the burst defaults to one
+second's worth). The check comes before the policy, so every request with
+a good token counts, including ones the policy would deny. Audit events
+record these requests with the outcome `rate_limited`.
+
+Each verifier decides alone, in about 30 ns, with no network call. With
+`-nats`, the verifiers in one `-rate-group` (by default, those with the same
+`-audience`) tell each other every 100 ms what each agent used, and each
+charges that to its own buckets. Over time a fleet allows about the limit,
+not the limit once per verifier. In the moment it can let more through: a
+burst spread across verifiers can pass the burst at each of them, plus
+100 ms of the rate, before they hear of each other. Every verifier is then
+charged for it, so the excess is paid back with refused requests. Keep
+bursts small when a fleet is large. If the bus is down, each verifier
+enforces the limit on its own.

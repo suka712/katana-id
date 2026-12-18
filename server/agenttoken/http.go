@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // VerifyHandler checks the bearer token in a request's Authorization header,
@@ -16,6 +17,11 @@ import (
 // A good token gets 200 with its claims as JSON, plus Katana-User,
 // Katana-Agent, Katana-Scope and Katana-Task headers for proxies to pass on.
 // A bad one gets 401 with {"active":false,"error":code}.
+//
+// With WithLimiter, a good token's agent must also be within its rate: if
+// not, 429 with {"active":false,"error":"rate_limited","retry_after_ms":N}
+// and Retry-After in seconds. This comes before the authorizer: every
+// request with a good token counts, whatever the policy says of it.
 //
 // With WithAuthorizer, a good token must also be allowed the request: if
 // not, 403 with {"active":false,"error":"denied","rule":...}; a request the
@@ -65,6 +71,16 @@ func VerifyHandler(v *Verifier, defaultAudience string, opts ...HandlerOption) h
 		}
 		h := w.Header()
 		h.Set("Content-Type", "application/json")
+		if o.limit != nil {
+			if ok, wait := o.limit(&c); !ok {
+				h.Set("Retry-After", strconv.FormatInt(max(1, int64((wait+time.Second-1)/time.Second)), 10))
+				w.WriteHeader(http.StatusTooManyRequests)
+				b := append([]byte(`{"active":false,"error":"rate_limited","retry_after_ms":`), strconv.FormatInt(max(1, int64((wait+time.Millisecond-1)/time.Millisecond)), 10)...)
+				w.Write(append(b, '}'))
+				record(r, &c, aud, "rate_limited", "")
+				return
+			}
+		}
 		var rule string
 		if o.authorize != nil {
 			var allow bool
@@ -106,8 +122,13 @@ type HandlerOption func(*handlerOptions)
 // may be empty. An error means the request can't be decided as sent (400).
 type Authorizer func(r *http.Request, c *Claims) (allow bool, rule string, err error)
 
+// A Limiter says whether a good token's agent may make another request
+// now, and if not, how long until it may.
+type Limiter func(c *Claims) (allow bool, wait time.Duration)
+
 type handlerOptions struct {
 	authorize Authorizer
+	limit     Limiter
 	record    func(*Outcome)
 }
 
@@ -117,8 +138,8 @@ type Outcome struct {
 	Claims   *Claims // nil when the token was refused: its claims are unchecked
 	Audience string
 	// Code is "ok", or the error the client got: an Error code such as
-	// "expired", or "missing_token", "missing_audience", "invalid_request",
-	// "denied".
+	// "expired", or "missing_token", "missing_audience", "rate_limited",
+	// "invalid_request", "denied".
 	Code string
 	Rule string // the policy rule that decided, if any
 }
@@ -127,6 +148,12 @@ type Outcome struct {
 // on the request path, so it must not block.
 func WithRecorder(record func(*Outcome)) HandlerOption {
 	return func(o *handlerOptions) { o.record = record }
+}
+
+// WithLimiter makes VerifyHandler ask limit about every request whose
+// token is good, before any authorizer.
+func WithLimiter(limit Limiter) HandlerOption {
+	return func(o *handlerOptions) { o.limit = limit }
 }
 
 // WithAuthorizer makes VerifyHandler ask authorize about every request whose

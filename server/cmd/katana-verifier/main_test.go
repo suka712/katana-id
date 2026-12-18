@@ -246,3 +246,46 @@ func TestAudit(t *testing.T) {
 		t.Fatalf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// TestRateLimit: two verifiers on one bus share an agent's limit. What the
+// agent uses at one counts at the other.
+func TestRateLimit(t *testing.T) {
+	ns, err := natsembed.Start(natsembed.Options{Listen: "127.0.0.1:0", MaxStore: 256 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nc, err := ns.Connect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pub, err := revbus.NewPublisher(ctx, nc, revbus.StreamOptions{}) // the verifiers follow it
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pub.Close(ctx); nc.Close(); ns.Close() }) // after the verifiers stop
+	// Five requests, then one a minute: none comes back within the test.
+	const rules = "allow events.create if resource.calendar == user\n"
+	a := startVerifier(t, rules, "-nats", ns.URL(), "-rate-agent", "1/m:5")
+	b := startVerifier(t, rules, "-nats", ns.URL(), "-rate-agent", "1/m:5")
+	var codes []int
+	for range 3 {
+		code, _ := a.ask(t, a.token, "events.create", `{"calendar":"u1"}`)
+		codes = append(codes, code)
+	}
+	time.Sleep(500 * time.Millisecond) // five reports
+	for range 3 {
+		code, body := b.ask(t, b.token, "events.create", `{"calendar":"u1"}`)
+		codes = append(codes, code)
+		if code == http.StatusTooManyRequests && !strings.Contains(body, `"error":"rate_limited"`) {
+			t.Errorf("429 body: %s", body)
+		}
+	}
+	time.Sleep(500 * time.Millisecond) // b's report reaches a
+	if code, _ := a.ask(t, a.token, "events.delete", ""); code != http.StatusTooManyRequests {
+		t.Errorf("over the limit, before the policy: %d", code)
+	}
+	if fmt.Sprint(codes) != "[200 200 200 200 200 429]" {
+		t.Fatalf("got %v: verifier b should allow only the 2 of 5 that a didn't use", codes)
+	}
+}

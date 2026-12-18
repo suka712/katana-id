@@ -22,9 +22,18 @@
 // bus: the token's user, agent, task and id, the action and the rule that
 // decided, and the outcome. katana-audit moves them into ClickHouse.
 // Recording never holds up an answer; see package audit.
+//
+// With -rate-agent or -rate-user it also caps how fast agents act: each
+// agent of each user, and each user's agents together, get a token bucket
+// (10/s, 600/m, or 10/s:50 with a burst of 50). A request over the limit
+// gets 429 rate_limited and Retry-After; every request with a good token
+// counts, whatever the policy says. With -nats, verifiers in the same
+// -rate-group share what they use every 100 ms, so a fleet allows about
+// the limit, not the limit once per verifier; see package ratelimit.
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -44,6 +53,7 @@ import (
 	"gitlab.com/nauri/katana-id/server/agenttoken"
 	"gitlab.com/nauri/katana-id/server/audit"
 	"gitlab.com/nauri/katana-id/server/policy"
+	"gitlab.com/nauri/katana-id/server/ratelimit"
 	"gitlab.com/nauri/katana-id/server/revbus"
 )
 
@@ -59,6 +69,9 @@ func main() {
 	policyFile := flag.String("policy", "", "rules deciding what each good token may do (see package policy); SIGHUP reloads")
 	auditOn := flag.Bool("audit", false, "record every answer as an audit event on the bus (needs -nats)")
 	node := flag.String("node", "", "this verifier's name in audit events (default: the host name)")
+	rateAgent := flag.String("rate-agent", "", "cap each agent of each user, e.g. 10/s, 600/m or 10/s:50 (rate, then burst)")
+	rateUser := flag.String("rate-user", "", "cap all of one user's agents together, in the same form")
+	rateGroup := flag.String("rate-group", "", "with -nats, verifiers in one group share their limits (default: the -audience)")
 	flag.Parse()
 	if *pprofAddr != "" {
 		go func() { log.Println(http.ListenAndServe(*pprofAddr, nil)) }() // DefaultServeMux: profiles only
@@ -115,6 +128,26 @@ func main() {
 		em = startAudit(nc, *node, *policyFile != "")
 		opts = append(opts, agenttoken.WithRecorder(recorder(em, *policyFile != "")))
 	}
+	var syncer *ratelimit.Syncer
+	if *rateAgent != "" || *rateUser != "" {
+		lim, err := newLimiter(*rateAgent, *rateUser)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if nc != nil {
+			group := *rateGroup
+			if group == "" {
+				group = cmp.Or(subjectSafe(*audience), "default")
+			}
+			if syncer, err = ratelimit.Sync(nc, lim, group, 0); err != nil {
+				log.Fatalf("rate limits: %v", err)
+			}
+			log.Printf("rate limits: sharing with group %s", group)
+		}
+		opts = append(opts, agenttoken.WithLimiter(func(c *agenttoken.Claims) (bool, time.Duration) {
+			return lim.Allow(c.Subject, c.Actor.Subject)
+		}))
+	}
 	verify := agenttoken.VerifyHandler(v, *audience, opts...)
 	stale := func() time.Duration { return 0 }
 	if nc != nil {
@@ -149,6 +182,9 @@ func main() {
 		if em != nil {
 			st := em.Close(ctx)
 			log.Printf("audit: %d events, %d published, %d dropped", st.Emitted, st.Published, st.Dropped)
+		}
+		if syncer != nil {
+			syncer.Close() // what was used since the last report
 		}
 		close(stop)
 		if nc != nil {
@@ -201,12 +237,7 @@ func startAudit(nc *nats.Conn, node string, decides bool) *audit.Emitter {
 		}
 		node = h
 	}
-	node = strings.Map(func(r rune) rune {
-		if r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
-			return r
-		}
-		return '_'
-	}, node)
+	node = subjectSafe(node)
 	js, err := jetstream.New(nc)
 	if err != nil {
 		log.Fatalf("audit: %v", err)
@@ -221,6 +252,41 @@ func startAudit(nc *nats.Conn, node string, decides bool) *audit.Emitter {
 	return em
 }
 
+// subjectSafe keeps letters, digits, - and _, for names that go into NATS
+// subjects; anything else becomes _.
+func subjectSafe(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			return r
+		}
+		return '_'
+	}, s)
+}
+
+func newLimiter(agent, user string) (*ratelimit.Limiter, error) {
+	var l ratelimit.Limits
+	var err error
+	if agent != "" {
+		if l.Agent, err = ratelimit.ParseLimit(agent); err != nil {
+			return nil, err
+		}
+	}
+	if user != "" {
+		if l.User, err = ratelimit.ParseLimit(user); err != nil {
+			return nil, err
+		}
+	}
+	log.Printf("rate limits: each agent %s, each user %s", orNone(l.Agent), orNone(l.User))
+	return ratelimit.New(l)
+}
+
+func orNone(l ratelimit.Limit) string {
+	if l.Rate == 0 {
+		return "none"
+	}
+	return l.String()
+}
+
 // recorder turns each answer into an event: a decide event when a policy
 // judged a good token, a verify event otherwise.
 func recorder(em *audit.Emitter, decides bool) func(*agenttoken.Outcome) {
@@ -229,8 +295,10 @@ func recorder(em *audit.Emitter, decides bool) func(*agenttoken.Outcome) {
 		if c := o.Claims; c != nil {
 			e.User, e.Agent, e.Task, e.TokenID = c.Subject, c.Actor.Subject, c.TaskID, c.ID
 			if decides {
-				e.Kind = audit.KindDecide
 				e.Action = o.Request.Header.Get("Katana-Action")
+				if o.Code != "rate_limited" { // limited before the policy ran
+					e.Kind = audit.KindDecide
+				}
 			}
 		}
 		em.Emit(e)

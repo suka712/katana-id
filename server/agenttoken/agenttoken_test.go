@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -704,5 +705,42 @@ func TestVerifyHandlerRecorder(t *testing.T) {
 		if w.claims && (o.Claims.ID != c.ID || o.Audience != "calendar") {
 			t.Errorf("outcome %d: claims %+v audience %q", i, o.Claims, o.Audience)
 		}
+	}
+}
+
+func TestVerifyHandlerLimiter(t *testing.T) {
+	f := setup(t, 0)
+	tok, _ := f.issue(t, "u")
+	var allow bool
+	var asked int
+	var codes []string
+	h := VerifyHandler(f.v, "calendar",
+		WithLimiter(func(c *Claims) (bool, time.Duration) {
+			asked++
+			return allow, 1500 * time.Millisecond
+		}),
+		WithAuthorizer(func(*http.Request, *Claims) (bool, string, error) { return false, "never", nil }),
+		WithRecorder(func(o *Outcome) { codes = append(codes, o.Code) }))
+	ask := func(auth string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/verify", nil)
+		req.Header.Set("Authorization", auth)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	w := ask("Bearer " + tok)
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "2" ||
+		w.Body.String() != `{"active":false,"error":"rate_limited","retry_after_ms":1500}` {
+		t.Fatalf("limited: %d %q %s", w.Code, w.Header().Get("Retry-After"), w.Body)
+	}
+	allow = true
+	if w := ask("Bearer " + tok); w.Code != http.StatusForbidden {
+		t.Fatalf("within the rate, the authorizer still decides: %d", w.Code)
+	}
+	if ask("Bearer junk"); asked != 2 {
+		t.Fatalf("the limiter was asked about a bad token")
+	}
+	if fmt.Sprint(codes) != "[rate_limited denied malformed]" {
+		t.Fatalf("recorded %v", codes)
 	}
 }
