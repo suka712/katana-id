@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Deploys a server image to the Lightsail container service.
 # Usage: infra/deploy.sh [commit-sha]   (default: origin/main)
+# GitLab CI runs it on every merge to main (the deploy job); run it by hand to redeploy or roll back.
 # Secrets come from SSM Parameter Store. See infra/README.md for the one-time setup.
 set -euo pipefail
 
 export AWS_REGION="${AWS_REGION:-ap-southeast-1}"
 SERVICE="${SERVICE:-katana-api}"
-SHA="$(git rev-parse "${1:-origin/main}")"
+# A full SHA needs no git: the CI image has none.
+if [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]]; then
+  SHA="$1"
+else
+  SHA="$(git rev-parse "${1:-origin/main}")"
+fi
 IMAGE="registry.gitlab.com/nauri/katana-id/server:$SHA"
 
 secret() {

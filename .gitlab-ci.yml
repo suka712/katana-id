@@ -1,5 +1,5 @@
-# Checks everything, and builds the server image on main. Deploying is manual: infra/README.md.
-stages: [check, image]
+# Checks everything; on main, builds the server image and deploys it. infra/README.md has the setup.
+stages: [check, image, deploy]
 
 server:
   stage: check
@@ -78,3 +78,33 @@ server-image:
     - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
     - docker build -t "$IMAGE" server
     - docker push "$IMAGE"
+
+# Deploys each main commit once its image is built. AWS trusts this job through
+# GitLab's OIDC token, for this project's main branch only (role
+# katana-ci-deploy: read the two /katana secrets, deploy to Lightsail): no AWS
+# keys are stored in GitLab. Lightsail keeps the old version serving until the
+# new one passes its health check, so a bad build fails here without an outage.
+deploy:
+  stage: deploy
+  image:
+    name: public.ecr.aws/aws-cli/aws-cli:2.44.3
+    entrypoint: [""]
+  needs: [server-image]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  # One deploy at a time, oldest first, so a slow one can't land after a newer one.
+  resource_group: production
+  environment:
+    name: production
+    url: https://katana-api.7ybs29zvz0w6c.ap-southeast-1.cs.amazonlightsail.com
+  id_tokens:
+    AWS_ID_TOKEN:
+      aud: https://gitlab.com
+  variables:
+    AWS_REGION: ap-southeast-1
+    AWS_ROLE_ARN: arn:aws:iam::387219500825:role/katana-ci-deploy
+    AWS_ROLE_SESSION_NAME: gitlab-$CI_PIPELINE_ID
+    AWS_WEB_IDENTITY_TOKEN_FILE: /tmp/aws-web-identity-token
+  script:
+    - printf '%s' "$AWS_ID_TOKEN" > "$AWS_WEB_IDENTITY_TOKEN_FILE"
+    - bash infra/deploy.sh "$CI_COMMIT_SHA"
