@@ -11,6 +11,12 @@
 // unreachable for longer than -max-stale, it refuses every token (503,
 // revocations_stale) rather than accept ones that may have been revoked
 // meanwhile; the default, 0, keeps checking with what it has.
+//
+// With -policy it also decides whether a good token may do what is asked:
+// the tool sends the action in Katana-Action and, if the rules need it, the
+// resource in Katana-Resource as a JSON object. Requests the policy doesn't
+// allow get 403 denied. SIGHUP reads the file again; if the new rules don't
+// compile, the old ones stay in force.
 package main
 
 import (
@@ -29,6 +35,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"gitlab.com/nauri/katana-id/server/agenttoken"
+	"gitlab.com/nauri/katana-id/server/policy"
 	"gitlab.com/nauri/katana-id/server/revbus"
 )
 
@@ -41,6 +48,7 @@ func main() {
 	pprofAddr := flag.String("pprof", "", "serve Go profiles here, e.g. 127.0.0.1:6060 (off by default)")
 	natsURL := flag.String("nats", "", "the revocation bus: NATS server URLs, comma-separated")
 	maxStale := flag.Duration("max-stale", 0, "refuse every token once the bus has been unreachable this long; 0 never does")
+	policyFile := flag.String("policy", "", "rules deciding what each good token may do (see package policy); SIGHUP reloads")
 	flag.Parse()
 	if *pprofAddr != "" {
 		go func() { log.Println(http.ListenAndServe(*pprofAddr, nil)) }() // DefaultServeMux: profiles only
@@ -74,7 +82,17 @@ func main() {
 	v := agenttoken.NewVerifier(agenttoken.Config{Issuer: *issuer, Keys: keys, CacheSize: *cacheSize})
 	go v.SweepEvery(time.Minute, stop)
 
-	verify := agenttoken.VerifyHandler(v, *audience)
+	var opts []agenttoken.HandlerOption
+	if *policyFile != "" {
+		p, err := loadPolicy(*policyFile)
+		if err != nil {
+			log.Fatal(err)
+		}
+		live := policy.NewLive(p)
+		go reloadOnHangup(*policyFile, live, stop)
+		opts = append(opts, agenttoken.WithAuthorizer(live.Authorizer()))
+	}
+	verify := agenttoken.VerifyHandler(v, *audience, opts...)
 	stale := func() time.Duration { return 0 }
 	if *natsURL != "" {
 		f := follow(*natsURL, v, stop)
@@ -108,6 +126,37 @@ func main() {
 	log.Printf("katana-verifier on %s, trusting %s", *addr, *issuer)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)
+	}
+}
+
+func loadPolicy(path string) (*policy.Policy, error) {
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	p, err := policy.Compile(string(src))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return p, nil
+}
+
+func reloadOnHangup(path string, live *policy.Live, stop chan struct{}) {
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	for {
+		select {
+		case <-stop:
+			return
+		case <-hup:
+			p, err := loadPolicy(path)
+			if err != nil {
+				log.Printf("policy: kept the rules in force: %v", err)
+				continue
+			}
+			live.Set(p)
+			log.Printf("policy: reloaded %s", path)
+		}
 	}
 }
 

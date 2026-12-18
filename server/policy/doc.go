@@ -26,8 +26,8 @@
 //
 // Conditions compare input attributes and constants with == != < <= > >= and
 // in, combined with and, or, not and parentheses. An attribute is a dotted
-// path into the input, a JSON-like map[string]any: user, agent, scopes,
-// action and resource.owner are the usual ones. Constants are strings in
+// path into the input, a JSON-like map[string]any; Input builds the usual
+// one (user, agent, scopes, audience, task, action, resource). Constants are strings in
 // double quotes, numbers, durations (90s, 15m, 2h, 7d, in seconds), true,
 // false, and lists of those in square brackets.
 //
@@ -36,8 +36,9 @@
 //   - x in list holds when an element equals x; the list is a constant or an
 //     attribute holding a list.
 //   - A comparison with a missing attribute, or one of the wrong type for
-//     the operator, is false; so its not is true. This is how Rego treats
-//     undefined values, and ToRego relies on it.
+//     the operator, is false; so its not is true. In Rego that holds for a
+//     negated rule but not for every negated expression, so ToRego puts what
+//     it negates in a helper rule.
 //
 // ToRego writes the same policy as a Rego module (package katana, with
 // data.katana.allow the decision), so OPA can be measured on exactly the same

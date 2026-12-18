@@ -114,6 +114,10 @@ a warning means "look", not "revert": rerun the job before acting on it.
   because it allocates on every decision, so its p99 rides on garbage
   collection; the p50 ratio is the steady one to quote. On all 8 cores:
   32 to 34 million decisions a second against 150,000 to 340,000.
+- **A policy adds about 1 µs to a verify over HTTP** (Dec 19, `go test
+  -bench Authorizer ./policy`): reading a three-field `Katana-Resource` header
+  and deciding took 1.05 µs and 19 allocations, nearly all of it the JSON.
+  Next to an HTTP round trip that is noise, so it stays simple for now.
 - **No decision cache.** The plan had one in front of the policy engine. At
   under 0.2 µs a decision costs less than hashing its input would, so a cache
   would only add memory and staleness.

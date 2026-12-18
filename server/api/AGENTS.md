@@ -95,3 +95,45 @@ A Katana server with no `NATS_URL` runs the bus inside its own process, which is
 enough for one node; several nodes share a NATS cluster. The public API at
 api.katanaid.com is one node, so for now only its own `/v1/verify` hears its
 revocations. A feed over HTTPS for verifiers outside it comes next.
+
+## 5. Deciding what a token may do
+
+A good token says who the agent is and for whom it acts. Whether it may do
+this particular thing to this particular resource is a policy, and
+`katana-verifier -policy` decides it in the same call:
+
+```
+# calendar.policy
+allow events.create, events.update
+  if resource.calendar == user
+  and resource.attendees <= 20
+  and "events:write" in scopes
+
+allow events.read if resource.calendar == user
+deny events.* if resource.locked == true
+```
+
+```sh
+katana-verifier -issuer https://api.katanaid.com -jwks https://api.katanaid.com/.well-known/jwks.json \
+  -audience calendar -policy calendar.policy
+
+curl -X POST localhost:8090/v1/verify -H "Authorization: Bearer eyJ..." \
+  -H "Katana-Action: events.create" -H 'Katana-Resource: {"calendar":"u_123","attendees":3}'
+# 200 {"active":true,...}                              Katana-Rule: line 2
+# 403 {"active":false,"error":"denied","rule":"line 8"}  a deny rule held ("" when no rule allows it)
+# 400 {"active":false,"error":"invalid_request",...}     no Katana-Action, or a resource that isn't a JSON object
+```
+
+The rules see `user`, `agent`, `scopes` (a list), `audience` and `task` from
+the token, `action` from `Katana-Action`, and `resource` from
+`Katana-Resource` (at most 8 KiB). Deny wins over allow, and nothing is
+allowed unless a rule says so. A comparison with a missing attribute is false,
+so a resource the tool didn't describe can't satisfy an allow. The language is
+described in `server/policy/doc.go`. `kill -HUP` makes the verifier read the
+file again; if the new rules don't compile, it logs why and keeps the old ones.
+
+"active" is true only on a 200, so a client that reads nothing else still
+refuses what the policy denies. In Go, without HTTP:
+`policy.Compile(src)` then `p.Allowed(policy.Input(&claims, "events.create", resource))`.
+A decision takes well under a microsecond; `bench/README.md` compares it with
+OPA on the same rules.
