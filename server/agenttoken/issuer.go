@@ -27,6 +27,7 @@ type Request struct {
 	Audience string
 	Scopes   []string
 	TaskID   string
+	GrantID  string // optional: the grant this token comes from
 }
 
 // Issue signs a token for the request.
@@ -54,6 +55,7 @@ func (i *Issuer) Issue(req Request) (string, Claims, error) {
 		IssuedAt:  iat,
 		ExpiresAt: iat + int64(ttl/time.Second),
 		ID:        rand.Text(),
+		GrantID:   req.GrantID,
 	}
 	tok, err := Sign(i.Keys.Active(), c)
 	return tok, c, err

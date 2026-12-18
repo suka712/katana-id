@@ -20,6 +20,7 @@ instances in one zone: one server, one load generator) are labelled `headline`.
 | Cold token checks | `BenchmarkVerifyCold`: the same with the cache off, so every check verifies the Ed25519 signature | 100k/s on 8 vCPU |
 | Token signing | `BenchmarkIssue`: the issuer's signing step, all cores | (issuance target, 20k/s at p99 under 10 ms, is measured over HTTP later) |
 | Verify over HTTP | `katana-bench http` against `katana-verifier`: a fixed arrival rate (open loop), latency from when each request was due | 150k req/s at p99 under 2 ms |
+| Revocation reach | `katana-bench revoke`: 50 verifier processes follow the revocation bus, each with every test token already checked and cached; 1,000 token revocations go on the bus at a fixed rate; each verifier reports the moment it refuses a revoked token | p99 under 250 ms to 50 verifiers |
 
 The micro benchmarks live in `server/agenttoken/bench_test.go`. Each runs on
 every core (`b.RunParallel`), 10 times; the table shows the median. ns/op is
@@ -43,6 +44,9 @@ go run ./cmd/katana-bench keys -dir /tmp/kb
 go run ./cmd/katana-verifier -issuer https://bench.katana.local -jwks /tmp/kb/jwks.json -audience bench &
 go run ./cmd/katana-bench http -keys /tmp/kb -rate 20000 -duration 60s
 
+# Revocation reach: NATS inside katana-bench, 50 verifier processes, 1,000 revocations at 100/s
+go build -o /tmp/kb/ ./cmd/katana-bench && /tmp/kb/katana-bench revoke -verifiers 50 -revocations 1000 -rate 100
+
 # Rebuild the table below
 go run ./cmd/katana-bench report
 ```
@@ -51,6 +55,17 @@ Build the binaries (`go build -o /tmp/kb/ ./cmd/...`) for real runs: `go run`
 works but adds its own compile step to the clock. On one machine the load
 generator and the verifier compete for the same cores, which is one more reason
 Mac runs are `dev-only`. Pass `-note` to record anything unusual about a run.
+
+### What the revocation test times
+
+From the moment a revocation was due to go on the bus (Katana publishes it
+right after writing it to the database) until a verifier's next check of the
+token says `revoked`. It doesn't include the HTTP call that asked for the
+revocation or the database write before it. Sends are open loop, like the HTTP
+test: each revocation's clock starts when it was due, so a slow publish can't
+hide. Each of the 1,000 x 50 pairs is one sample ("per verifier"); "all 50 by"
+is the slowest verifier per revocation. The fleet, the bus and the sender share
+one machine, so they share one clock; it also means they share its cores.
 
 ## CI
 
@@ -77,11 +92,25 @@ a warning means "look", not "revert": rerun the job before acting on it.
   minutes apart have p99s of 0.23 ms and 123 ms. Later runs record the send
   lag separately: a high send lag means the generator itself fell behind.
 
+- **Revocations reach 50 verifiers in single-digit milliseconds** (Dec 18):
+  at 100 revocations a second, each verifier refused a revoked token within
+  6.3 ms at p99, and all 50 within 8.9 ms, against a 250 ms target. No refusal
+  went missing at any rate, from 50,000 to 500,000 per run. At 5,000/s
+  the slowest verifier per revocation reached 98 ms at p99: the fleet, NATS and
+  the sender share the Mac's 8 cores, so that tail is the machine filling up.
+- **Faster at 1,000/s than at 100/s** (p50 0.63 ms against 3.0 ms per
+  verifier), repeatably. Not yet explained; a guess, not a finding: at 100/s
+  every message wakes 50 idle processes, and macOS takes time to wake them.
+  Worth a look on Linux before the headline run.
+
 ## Results
 
 <!-- results:start -->
 | Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
 |---|---|---|---|---|---|---|
+| 2026-12-18 18:04 | dev-only | Apple M2, 8 cores | Revocation reach: 5k revocations at 1000/s to 50 verifiers (per verifier) | **all 50 by 7.48 ms** at p99, 0 of 250000 reports missing | 0.63 ms / **3.69 ms** / 6.11 ms | `e348e91dba50` |
+| 2026-12-18 18:04 | dev-only | Apple M2, 8 cores | Revocation reach: 10k revocations at 5000/s to 50 verifiers (per verifier) | **all 50 by 97.79 ms** at p99, 0 of 500000 reports missing | 1.94 ms / **8.57 ms** / 44.51 ms | `aebdb1ef8ea4` |
+| 2026-12-18 18:03 | dev-only | Apple M2, 8 cores | Revocation reach: 1k revocations at 100/s to 50 verifiers (per verifier) | **all 50 by 8.87 ms** at p99, 0 of 50000 reports missing | 3.02 ms / **6.27 ms** / 8.96 ms | `aebdb1ef8ea4` |
 | 2026-12-18 05:33 | dev-only | Apple M2, 8 cores | Verify over HTTP at 150k req/s for 1m0s | overloaded: 41k req/s of 150k asked, 5 failed | 24.8 s / **66.6 s** / 67.1 s | `df66b8f438a0` |
 | 2026-12-18 05:29 | dev-only | Apple M2, 8 cores | Verify over HTTP at 100k req/s for 1m0s | overloaded: 40k req/s of 100k asked, 0 failed | 27.5 s / **66.6 s** / 67.0 s | `df66b8f438a0` |
 | 2026-12-18 05:26 | dev-only | Apple M2, 8 cores | Verify over HTTP at 50k req/s for 1m0s | overloaded: 44k req/s of 50k asked, 1 failed | 8.2 s / **10.0 s** / 10.1 s | `df66b8f438a0` |

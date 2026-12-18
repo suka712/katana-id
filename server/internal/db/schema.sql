@@ -51,3 +51,15 @@ CREATE TABLE agent_grants (
   expires_at TIMESTAMPTZ NOT NULL,
   revoked_at TIMESTAMPTZ
 );
+
+CREATE TABLE agent_revocations (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('token', 'grant', 'agent', 'user')),
+  target TEXT NOT NULL,
+  cutoff TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX agent_revocations_created_at ON agent_revocations (created_at);
+CREATE UNIQUE INDEX agent_revocations_token ON agent_revocations (target) WHERE kind = 'token';

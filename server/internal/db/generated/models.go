@@ -21,6 +21,15 @@ type AgentGrant struct {
 	RevokedAt  pgtype.Timestamptz
 }
 
+type AgentRevocation struct {
+	ID        pgtype.UUID
+	UserID    pgtype.UUID
+	Kind      string
+	Target    string
+	Cutoff    pgtype.Timestamptz
+	CreatedAt pgtype.Timestamptz
+}
+
 type ApiKey struct {
 	ID         pgtype.UUID
 	UserID     pgtype.UUID

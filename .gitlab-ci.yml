@@ -3,7 +3,7 @@ stages: [check, image, deploy]
 
 server:
   stage: check
-  image: golang:1.25
+  image: golang:1.27
   services: ["postgres:17"]
   variables:
     GOPATH: $CI_PROJECT_DIR/.go
@@ -24,7 +24,7 @@ server:
 
 bench:
   stage: check
-  image: golang:1.25
+  image: golang:1.27
   variables:
     GOPATH: $CI_PROJECT_DIR/.go
   cache:

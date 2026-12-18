@@ -75,11 +75,24 @@ FROM agent_grants g JOIN users u ON u.id = g.user_id
 WHERE u.email = $1 AND g.revoked_at IS NULL AND g.expires_at > NOW()
 ORDER BY g.created_at DESC;
 
--- name: RevokeGrant :execrows
+-- name: RevokeGrant :one
 UPDATE agent_grants g SET revoked_at = NOW()
 FROM users u
-WHERE g.id = $1 AND u.id = g.user_id AND u.email = $2 AND g.revoked_at IS NULL;
+WHERE g.id = $1 AND u.id = g.user_id AND u.email = $2 AND g.revoked_at IS NULL
+RETURNING g.user_id;
 
 -- name: GetLiveGrant :one
 SELECT id, user_id, agent_id, scopes, audiences, expires_at FROM agent_grants
 WHERE secret_hash = $1 AND revoked_at IS NULL AND expires_at > NOW();
+
+-- name: CreateRevocation :one
+-- Returns no row when the token was already revoked.
+INSERT INTO agent_revocations (user_id, kind, target, cutoff)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (target) WHERE kind = 'token' DO NOTHING
+RETURNING id;
+
+-- name: RecentRevocations :many
+SELECT id, user_id, kind, target, cutoff FROM agent_revocations
+WHERE created_at > $1
+ORDER BY created_at;

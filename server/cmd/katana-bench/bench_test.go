@@ -47,3 +47,38 @@ func TestCompare(t *testing.T) {
 		t.Fatalf("no baseline should pass: %v", err)
 	}
 }
+
+func TestAckTable(t *testing.T) {
+	a := newAckTable(2, 2)
+	for _, line := range []string{"0 0 100 1", "0 0 999 1", "1 0 200 0", "x", "5 0 1 1", "0 9 1 1", "0 1 300 1"} {
+		a.add(line)
+	}
+	if a.at[0][0].at != 100 || !a.at[0][0].refused {
+		t.Fatalf("first ack overwritten or lost: %+v", a.at[0][0])
+	}
+	if a.at[0][1].refused || a.at[1][0].at != 300 || a.left != 1 {
+		t.Fatalf("table %+v, left %d", a.at, a.left)
+	}
+	a.add("1 1 400 1")
+	select {
+	case <-a.done:
+	default:
+		t.Fatal("not done with every ack in")
+	}
+}
+
+func TestSaveNeverOverwrites(t *testing.T) {
+	dir := t.TempDir()
+	r := &Result{Kind: "revocation", Commit: "abc"}
+	var paths []string
+	for range 3 {
+		p, err := r.save(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	if paths[0] == paths[1] || paths[1] == paths[2] || !strings.HasSuffix(paths[2], "-3.json") {
+		t.Fatalf("paths %v", paths)
+	}
+}

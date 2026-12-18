@@ -42,13 +42,19 @@ type Handler struct {
 	sessionEmail func(*http.Request) (string, bool)
 	issuer       *agenttoken.Issuer
 	verifier     *agenttoken.Verifier
+	bus          Bus
+}
+
+// Bus carries revocations to every verifier: a revbus.Publisher.
+type Bus interface {
+	Send(agenttoken.Revocation) bool
 }
 
 // NewHandler serves grants and tokens. The verifier is the server's own, used
-// by the HTTP verify endpoint and by "revoke all"; until the revocation bus
-// (milestone 2), revocations reach only this one.
-func NewHandler(pool *pgxpool.Pool, sessionEmail func(*http.Request) (string, bool), issuer *agenttoken.Issuer, verifier *agenttoken.Verifier) *Handler {
-	return &Handler{pool: pool, queries: gendb.New(pool), sessionEmail: sessionEmail, issuer: issuer, verifier: verifier}
+// by the HTTP verify endpoint; revocations take effect in it at once, and the
+// bus takes them to every other verifier.
+func NewHandler(pool *pgxpool.Pool, sessionEmail func(*http.Request) (string, bool), issuer *agenttoken.Issuer, verifier *agenttoken.Verifier, bus Bus) *Handler {
+	return &Handler{pool: pool, queries: gendb.New(pool), sessionEmail: sessionEmail, issuer: issuer, verifier: verifier, bus: bus}
 }
 
 // GrantRoutes needs a signed-in session: an agent token can't make grants.
@@ -56,19 +62,6 @@ func (h *Handler) GrantRoutes(r chi.Router) {
 	r.Get("/", h.signedIn(h.list))
 	r.Post("/", h.signedIn(h.create))
 	r.Delete("/{id}", h.signedIn(h.revoke))
-}
-
-// RevokeAll refuses every agent token the signed-in user has now.
-func (h *Handler) RevokeAll(w http.ResponseWriter, r *http.Request) {
-	h.signedIn(func(w http.ResponseWriter, r *http.Request, email string) *httputil.Problem {
-		user, err := h.queries.GetUserByEmail(r.Context(), email)
-		if err != nil {
-			return internal(err)
-		}
-		h.verifier.RevokeUser(userID(user.ID), time.Now())
-		w.WriteHeader(http.StatusNoContent)
-		return nil
-	})(w, r)
 }
 
 // Exchange is the RFC 8693 token endpoint, backed by the stored grants.
@@ -196,21 +189,31 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, email string) *ht
 	return nil
 }
 
-// revoke stops new tokens from the grant. Tokens already issued from it live
-// out their five minutes; revoke-all cuts those off too.
+// revoke stops new tokens from the grant and refuses the ones it already
+// gave out, everywhere.
 func (h *Handler) revoke(w http.ResponseWriter, r *http.Request, email string) *httputil.Problem {
 	missing := httputil.NewProblem(http.StatusNotFound, "not_found", "You have no active grant with this id.")
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		return missing
 	}
-	n, err := h.queries.RevokeGrant(r.Context(), gendb.RevokeGrantParams{ID: pgtype.UUID{Bytes: id, Valid: true}, Email: email})
+	rev := agenttoken.Revocation{Kind: agenttoken.RevokeGrant, Grant: id.String(), At: time.Now().Unix()}
+	err = pgx.BeginFunc(r.Context(), h.pool, func(tx pgx.Tx) error {
+		q := h.queries.WithTx(tx)
+		user, err := q.RevokeGrant(r.Context(), gendb.RevokeGrantParams{ID: pgtype.UUID{Bytes: id, Valid: true}, Email: email})
+		if err != nil {
+			return err
+		}
+		rev, _, err = record(r.Context(), q, user, rev)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return missing
+	}
 	if err != nil {
 		return internal(err)
 	}
-	if n == 0 {
-		return missing
-	}
+	h.push(rev)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

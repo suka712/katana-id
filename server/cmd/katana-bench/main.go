@@ -3,6 +3,7 @@
 //	katana-bench keys    -dir DIR                  make a signing key and its JWKS for a test verifier
 //	katana-bench http    -keys DIR -url URL ...    open-loop load against an HTTP verify endpoint
 //	katana-bench micro   ...                       run the Go micro benchmarks and record them
+//	katana-bench revoke  -verifiers 50 ...         time a revocation's reach to a fleet of verifiers
 //	katana-bench report                            rebuild the results table in bench/README.md
 //	katana-bench compare OLD NEW                   exit 3 if NEW is over -threshold % slower (CI)
 //
@@ -24,6 +25,9 @@ func main() {
 		"micro":   microCmd,
 		"report":  reportCmd,
 		"compare": compareCmd,
+		"revoke":  revokeCmd,
+		// one verifier of revoke's fleet, started by revoke itself
+		"fleet-member": fleetMemberCmd,
 	}
 	run, ok := cmds[os.Args[1]]
 	if !ok {
@@ -39,7 +43,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: katana-bench keys|http|micro|report|compare [flags]   (see bench/README.md)")
+	fmt.Fprintln(os.Stderr, "usage: katana-bench keys|http|micro|revoke|report|compare [flags]   (see bench/README.md)")
 	os.Exit(2)
 }
 

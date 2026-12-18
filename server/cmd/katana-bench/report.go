@@ -86,6 +86,15 @@ func reportCmd(args []string) error {
 				}
 				row(name, fmt.Sprintf("**%s %s** (median of %d)", human(m.PerSecond), unit, m.Runs), "")
 			}
+		case r.Revocation != nil:
+			rv := r.Revocation
+			result := fmt.Sprintf("**all %d by %s** at p99, %d of %d reports missing", rv.Verifiers, ms(rv.FleetUS.P99), rv.Missing, rv.Expected)
+			if rv.NotRefused > 0 {
+				result += fmt.Sprintf(", %d NOT REFUSED", rv.NotRefused)
+			}
+			l := rv.PerVerifierUS
+			row(fmt.Sprintf("Revocation reach: %s revocations at %d/s to %d verifiers (per verifier)", human(float64(rv.Revocations)), rv.Rate, rv.Verifiers),
+				result, fmt.Sprintf("%s / **%s** / %s", ms(l.P50), ms(l.P99), ms(l.P999)))
 		case r.HTTP != nil:
 			h := r.HTTP
 			l := h.LatencyUS

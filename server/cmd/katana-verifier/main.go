@@ -4,12 +4,19 @@
 //	katana-verifier -issuer https://api.katanaid.com -jwks https://api.katanaid.com/.well-known/jwks.json -audience calendar
 //
 // -jwks may also be a file, which is read once (for benchmarks and tests).
-// Revocations reach it once the revocation bus exists (milestone 2).
+//
+// With -nats it follows the revocation bus: it reads every revocation that
+// still matters before it takes requests, then applies each new one as it
+// comes. Without it, revoked tokens pass until they expire. If the bus is
+// unreachable for longer than -max-stale, it refuses every token (503,
+// revocations_stale) rather than accept ones that may have been revoked
+// meanwhile; the default, 0, keeps checking with what it has.
 package main
 
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	_ "net/http/pprof" // served only on -pprof
@@ -19,7 +26,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nats-io/nats.go"
+
 	"gitlab.com/nauri/katana-id/server/agenttoken"
+	"gitlab.com/nauri/katana-id/server/revbus"
 )
 
 func main() {
@@ -29,6 +39,8 @@ func main() {
 	audience := flag.String("audience", "", "audience to check when a request names none")
 	cacheSize := flag.Int("cache", 1<<20, "checked tokens to remember; negative turns the cache off")
 	pprofAddr := flag.String("pprof", "", "serve Go profiles here, e.g. 127.0.0.1:6060 (off by default)")
+	natsURL := flag.String("nats", "", "the revocation bus: NATS server URLs, comma-separated")
+	maxStale := flag.Duration("max-stale", 0, "refuse every token once the bus has been unreachable this long; 0 never does")
 	flag.Parse()
 	if *pprofAddr != "" {
 		go func() { log.Println(http.ListenAndServe(*pprofAddr, nil)) }() // DefaultServeMux: profiles only
@@ -62,9 +74,26 @@ func main() {
 	v := agenttoken.NewVerifier(agenttoken.Config{Issuer: *issuer, Keys: keys, CacheSize: *cacheSize})
 	go v.SweepEvery(time.Minute, stop)
 
+	verify := agenttoken.VerifyHandler(v, *audience)
+	stale := func() time.Duration { return 0 }
+	if *natsURL != "" {
+		f := follow(*natsURL, v, stop)
+		stale = f.Down
+		if *maxStale > 0 {
+			verify = refuseWhenStale(verify, f, *maxStale)
+		}
+	}
+
 	mux := http.NewServeMux()
-	mux.Handle("/v1/verify", agenttoken.VerifyHandler(v, *audience))
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
+	mux.Handle("/v1/verify", verify)
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		if d := stale(); *maxStale > 0 && d > *maxStale {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			fmt.Fprintf(w, "revocation bus unreachable for %s\n", d.Round(time.Second))
+			return
+		}
+		w.Write([]byte("ok"))
+	})
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
 
 	go func() {
@@ -80,4 +109,43 @@ func main() {
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+}
+
+// follow connects to the bus and waits until every revocation that still
+// matters is applied: until then the verifier could accept a revoked token.
+func follow(url string, v *agenttoken.Verifier, stop chan struct{}) *revbus.Follower {
+	nc, err := nats.Connect(url, nats.Name("katana-verifier"), nats.MaxReconnects(-1))
+	if err != nil {
+		log.Fatalf("revocation bus: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-stop
+		cancel()
+		nc.Close()
+	}()
+	f, err := revbus.Follow(ctx, nc, v, nil)
+	if err != nil {
+		log.Fatalf("revocation bus: %v", err)
+	}
+	select {
+	case <-f.Ready():
+		log.Printf("revocation bus: caught up, %d revocations applied", f.Applied())
+	case <-time.After(30 * time.Second):
+		log.Fatal("revocation bus: not caught up after 30s")
+	}
+	return f
+}
+
+func refuseWhenStale(next http.Handler, f *revbus.Follower, limit time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.Down() > limit {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"active":false,"error":"revocations_stale"}`))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
