@@ -148,6 +148,16 @@ a warning means "look", not "revert": rerun the job before acting on it.
   rows, interleaved): ZSTD(1) and LZ4 both 370 ms per 100k rows inserted and
   33 ms merged; ZSTD 27% smaller. 200k- and 500k-row inserts cost the same
   per row; bigger ones make fewer parts to merge.
+- **Rate limits cost 29 ns a request with eight cores busy, and a fleet
+  stays near its limit** (Dec 19, `go test -bench . ./ratelimit`). Allow takes
+  85 ns on one core and 29 ns per request with eight, without allocating.
+  Five limiters sharing one limit over NATS, each asked about 5,000 times a
+  second, allowed 663 to 672 requests in 3 s against a limit of 620 (107 to
+  108%); unsynced they would have allowed 3,100. Applying what other
+  verifiers used costs each verifier 56 ns per user and agent in each report,
+  without allocating: a group serving 1M requests a second costs each member
+  at most 6% of a core. A tracked agent takes about 85 bytes plus its
+  names, and an idle one is forgotten once its bucket would be full again.
 - **Emit costs 74 ns on one core, 46 ns with eight** (`go test -bench Emit
   ./audit`, no stream), without allocating. In the runs, with the machine
   saturated, every 64th call timed: ~0.2 to 0.7 µs at p50.
