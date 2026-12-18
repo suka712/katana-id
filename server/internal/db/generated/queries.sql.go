@@ -22,6 +22,17 @@ func (q *Queries) CountActiveAPIKeys(ctx context.Context, userID pgtype.UUID) (i
 	return count, err
 }
 
+const countActiveGrants = `-- name: CountActiveGrants :one
+SELECT COUNT(*) FROM agent_grants WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW()
+`
+
+func (q *Queries) CountActiveGrants(ctx context.Context, userID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveGrants, userID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAPIKey = `-- name: CreateAPIKey :one
 INSERT INTO api_keys (user_id, name, prefix, key_hash)
 VALUES ($1, $2, $3, $4)
@@ -57,6 +68,55 @@ func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (Cre
 		&i.Prefix,
 		&i.DailyLimit,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const createGrant = `-- name: CreateGrant :one
+INSERT INTO agent_grants (user_id, agent_id, scopes, audiences, prefix, secret_hash, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, agent_id, scopes, audiences, prefix, created_at, expires_at
+`
+
+type CreateGrantParams struct {
+	UserID     pgtype.UUID
+	AgentID    string
+	Scopes     []string
+	Audiences  []string
+	Prefix     string
+	SecretHash []byte
+	ExpiresAt  pgtype.Timestamptz
+}
+
+type CreateGrantRow struct {
+	ID        pgtype.UUID
+	AgentID   string
+	Scopes    []string
+	Audiences []string
+	Prefix    string
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) CreateGrant(ctx context.Context, arg CreateGrantParams) (CreateGrantRow, error) {
+	row := q.db.QueryRow(ctx, createGrant,
+		arg.UserID,
+		arg.AgentID,
+		arg.Scopes,
+		arg.Audiences,
+		arg.Prefix,
+		arg.SecretHash,
+		arg.ExpiresAt,
+	)
+	var i CreateGrantRow
+	err := row.Scan(
+		&i.ID,
+		&i.AgentID,
+		&i.Scopes,
+		&i.Audiences,
+		&i.Prefix,
+		&i.CreatedAt,
+		&i.ExpiresAt,
 	)
 	return i, err
 }
@@ -178,6 +238,34 @@ func (q *Queries) GetActiveAPIKey(ctx context.Context, keyHash []byte) (GetActiv
 	return i, err
 }
 
+const getLiveGrant = `-- name: GetLiveGrant :one
+SELECT id, user_id, agent_id, scopes, audiences, expires_at FROM agent_grants
+WHERE secret_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
+`
+
+type GetLiveGrantRow struct {
+	ID        pgtype.UUID
+	UserID    pgtype.UUID
+	AgentID   string
+	Scopes    []string
+	Audiences []string
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) GetLiveGrant(ctx context.Context, secretHash []byte) (GetLiveGrantRow, error) {
+	row := q.db.QueryRow(ctx, getLiveGrant, secretHash)
+	var i GetLiveGrantRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.AgentID,
+		&i.Scopes,
+		&i.Audiences,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const getOTPByEmail = `-- name: GetOTPByEmail :one
 SELECT id, email, otp, expires_at FROM otps WHERE email = $1 AND expires_at > NOW() ORDER BY expires_at DESC LIMIT 1
 `
@@ -264,6 +352,51 @@ func (q *Queries) ListAPIKeys(ctx context.Context, email string) ([]ListAPIKeysR
 	return items, nil
 }
 
+const listGrants = `-- name: ListGrants :many
+SELECT g.id, g.agent_id, g.scopes, g.audiences, g.prefix, g.created_at, g.expires_at
+FROM agent_grants g JOIN users u ON u.id = g.user_id
+WHERE u.email = $1 AND g.revoked_at IS NULL AND g.expires_at > NOW()
+ORDER BY g.created_at DESC
+`
+
+type ListGrantsRow struct {
+	ID        pgtype.UUID
+	AgentID   string
+	Scopes    []string
+	Audiences []string
+	Prefix    string
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListGrants(ctx context.Context, email string) ([]ListGrantsRow, error) {
+	rows, err := q.db.Query(ctx, listGrants, email)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListGrantsRow
+	for rows.Next() {
+		var i ListGrantsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.Scopes,
+			&i.Audiences,
+			&i.Prefix,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockUserByEmail = `-- name: LockUserByEmail :one
 SELECT id FROM users WHERE email = $1 FOR UPDATE
 `
@@ -288,6 +421,25 @@ type RevokeAPIKeyParams struct {
 
 func (q *Queries) RevokeAPIKey(ctx context.Context, arg RevokeAPIKeyParams) (int64, error) {
 	result, err := q.db.Exec(ctx, revokeAPIKey, arg.ID, arg.Email)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const revokeGrant = `-- name: RevokeGrant :execrows
+UPDATE agent_grants g SET revoked_at = NOW()
+FROM users u
+WHERE g.id = $1 AND u.id = g.user_id AND u.email = $2 AND g.revoked_at IS NULL
+`
+
+type RevokeGrantParams struct {
+	ID    pgtype.UUID
+	Email string
+}
+
+func (q *Queries) RevokeGrant(ctx context.Context, arg RevokeGrantParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeGrant, arg.ID, arg.Email)
 	if err != nil {
 		return 0, err
 	}

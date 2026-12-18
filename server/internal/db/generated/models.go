@@ -8,6 +8,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AgentGrant struct {
+	ID         pgtype.UUID
+	UserID     pgtype.UUID
+	AgentID    string
+	Scopes     []string
+	Audiences  []string
+	Prefix     string
+	SecretHash []byte
+	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+	RevokedAt  pgtype.Timestamptz
+}
+
 type ApiKey struct {
 	ID         pgtype.UUID
 	UserID     pgtype.UUID

@@ -38,3 +38,16 @@ CREATE TABLE api_keys (
   last_used_at TIMESTAMPTZ,
   revoked_at TIMESTAMPTZ
 );
+
+CREATE TABLE agent_grants (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL,
+  scopes TEXT[] NOT NULL CHECK (cardinality(scopes) > 0),
+  audiences TEXT[] NOT NULL CHECK (cardinality(audiences) > 0),
+  prefix TEXT NOT NULL,
+  secret_hash BYTEA NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ
+);
