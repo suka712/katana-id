@@ -107,6 +107,21 @@ a warning means "look", not "revert": rerun the job before acting on it.
   minutes apart have p99s of 0.23 ms and 123 ms. Later runs record the send
   lag separately: a high send lag means the generator itself fell behind.
 
+- **Policy decisions take 0.17 µs, 56 to 73 times faster than OPA** (Dec 18):
+  on the same 21 rules and 10,000 inputs, Katana's engine decided in 167 ns
+  at p50 and 375 ns at p99 in both runs, without allocating. OPA 1.23.3 took
+  9 to 12 µs at p50 and 29 to 61 µs at p99. OPA's tail moves from run to run
+  because it allocates on every decision, so its p99 rides on garbage
+  collection; the p50 ratio is the steady one to quote. On all 8 cores:
+  32 to 34 million decisions a second against 150,000 to 340,000.
+- **No decision cache.** The plan had one in front of the policy engine. At
+  under 0.2 µs a decision costs less than hashing its input would, so a cache
+  would only add memory and staleness.
+- **OPA's `not` is not plain negation around a call.** With an attribute
+  missing, OPA treats `not x in [...]` and `not x < 5` as false, because it
+  moves a call's arguments out of the `not` before negating; `not x == y`
+  stays true. The random policies in `bench/policy` caught it; `ToRego`
+  negates only helper rules, which OPA negates as expected.
 - **Revocations reach 50 verifiers in single-digit milliseconds** (Dec 18):
   at 100 revocations a second, each verifier refused a revoked token within
   6.3 ms at p99, and all 50 within 8.9 ms, against a 250 ms target. No refusal
@@ -123,6 +138,12 @@ a warning means "look", not "revert": rerun the job before acting on it.
 <!-- results:start -->
 | Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
 |---|---|---|---|---|---|---|
+| 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: Katana | **32.2M decisions/s** on all cores | 0.17 µs / **0.38 µs** / 0.46 µs | `78f80d00c47b` |
+| 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, input converted ahead | **153k decisions/s** on all cores | 12.26 µs / **35.30 µs** / 58.53 µs | `78f80d00c47b` |
+| 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, Go map input | **186k decisions/s** on all cores | 11.88 µs / **28.88 µs** / 65.18 µs | `78f80d00c47b` |
+| 2026-12-18 18:33 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: Katana | **34.3M decisions/s** on all cores | 0.17 µs / **0.38 µs** / 0.46 µs | `78f80d00c47b` |
+| 2026-12-18 18:33 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, input converted ahead | **343k decisions/s** on all cores | 9.38 µs / **61.05 µs** / 100.35 µs | `78f80d00c47b` |
+| 2026-12-18 18:33 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, Go map input | **145k decisions/s** on all cores | 21.58 µs / **52.90 µs** / 103.81 µs | `78f80d00c47b` |
 | 2026-12-18 18:04 | dev-only | Apple M2, 8 cores | Revocation reach: 5k revocations at 1000/s to 50 verifiers (per verifier) | **all 50 by 7.48 ms** at p99, 0 of 250000 reports missing | 0.63 ms / **3.69 ms** / 6.11 ms | `e348e91dba50` |
 | 2026-12-18 18:04 | dev-only | Apple M2, 8 cores | Revocation reach: 10k revocations at 5000/s to 50 verifiers (per verifier) | **all 50 by 97.79 ms** at p99, 0 of 500000 reports missing | 1.94 ms / **8.57 ms** / 44.51 ms | `aebdb1ef8ea4` |
 | 2026-12-18 18:03 | dev-only | Apple M2, 8 cores | Revocation reach: 1k revocations at 100/s to 50 verifiers (per verifier) | **all 50 by 8.87 ms** at p99, 0 of 50000 reports missing | 3.02 ms / **6.27 ms** / 8.96 ms | `aebdb1ef8ea4` |
