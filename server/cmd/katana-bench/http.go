@@ -29,7 +29,12 @@ type HTTPStats struct {
 	Achieved   float64 `json:"achieved_rate"`
 	// Latency is measured from when a request was due, not when it was sent,
 	// so a stalled server shows up as latency instead of hiding as fewer requests.
-	LatencyUS LatencySummary   `json:"latency_us"`
+	LatencyUS LatencySummary `json:"latency_us"`
+	// The two parts of that latency: how late the generator handed a request
+	// to a worker (high means the generator, not the server, fell behind and
+	// the run says little), and how long the server took once it was sent.
+	SendLagUS LatencySummary   `json:"send_lag_us"`
+	ServiceUS LatencySummary   `json:"service_us"`
 	Statuses  map[string]int64 `json:"statuses"`
 	// Histogram is the raw HDR histogram in microseconds, V2 compressed and
 	// base64-encoded (the HdrHistogram log format), for anyone to re-read.
@@ -123,11 +128,10 @@ func httpCmd(args []string) error {
 		URL: *url, TargetRate: *rate, Duration: duration.String(), Warmup: warmup.String(),
 		Tokens: *tokens, Workers: *workers,
 		Sent: s.sent, OK: s.ok, Failed: s.sent - s.ok,
-		Achieved: float64(s.ok) / s.elapsed.Seconds(),
-		LatencyUS: LatencySummary{
-			P50: s.hist.ValueAtQuantile(50), P90: s.hist.ValueAtQuantile(90), P99: s.hist.ValueAtQuantile(99),
-			P999: s.hist.ValueAtQuantile(99.9), Max: s.hist.Max(), Mean: s.hist.Mean(),
-		},
+		Achieved:  float64(s.ok) / s.elapsed.Seconds(),
+		LatencyUS: summarize(s.hist),
+		SendLagUS: summarize(s.lag),
+		ServiceUS: summarize(s.svc),
 		Statuses:  statuses,
 		Histogram: string(enc),
 		Note:      *note,
@@ -137,8 +141,14 @@ func httpCmd(args []string) error {
 		return err
 	}
 	l := res.HTTP.LatencyUS
-	fmt.Printf("sent %d, ok %d, failed %d, %.0f req/s\nlatency µs: p50 %d  p90 %d  p99 %d  p99.9 %d  max %d\nwrote %s\n",
-		s.sent, s.ok, s.sent-s.ok, res.HTTP.Achieved, l.P50, l.P90, l.P99, l.P999, l.Max, path)
+	fmt.Printf("sent %d, ok %d, failed %d, %.0f req/s\n", s.sent, s.ok, s.sent-s.ok, res.HTTP.Achieved)
+	for _, row := range []struct {
+		name string
+		l    LatencySummary
+	}{{"latency", l}, {"  send lag", res.HTTP.SendLagUS}, {"  service", res.HTTP.ServiceUS}} {
+		fmt.Printf("%-11s µs: p50 %d  p90 %d  p99 %d  p99.9 %d  max %d\n", row.name, row.l.P50, row.l.P90, row.l.P99, row.l.P999, row.l.Max)
+	}
+	fmt.Println("wrote", path)
 	return nil
 }
 
@@ -152,6 +162,7 @@ type generator struct {
 
 type stats struct {
 	hist     *hdrhistogram.Histogram
+	lag, svc *hdrhistogram.Histogram
 	sent, ok int64
 	statuses map[string]int64
 	elapsed  time.Duration
@@ -171,11 +182,14 @@ func (g *generator) run(rate int, d time.Duration, workers int) stats {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			s := stats{hist: newHist(), statuses: map[string]int64{}}
+			s := stats{hist: newHist(), lag: newHist(), svc: newHist(), statuses: map[string]int64{}}
 			for due := range jobs {
+				picked := time.Now()
 				code := g.send()
-				lat := time.Since(due).Microseconds()
-				s.hist.RecordValue(max(lat, 1))
+				done := time.Now()
+				s.hist.RecordValue(max(done.Sub(due).Microseconds(), 1))
+				s.lag.RecordValue(max(picked.Sub(due).Microseconds(), 1))
+				s.svc.RecordValue(max(done.Sub(picked).Microseconds(), 1))
 				s.sent++
 				if code == "200" {
 					s.ok++
@@ -200,9 +214,11 @@ func (g *generator) run(rate int, d time.Duration, workers int) stats {
 	elapsed := time.Since(start)
 	close(results)
 
-	all := stats{hist: newHist(), statuses: map[string]int64{}, elapsed: elapsed}
+	all := stats{hist: newHist(), lag: newHist(), svc: newHist(), statuses: map[string]int64{}, elapsed: elapsed}
 	for s := range results {
 		all.hist.Merge(s.hist)
+		all.lag.Merge(s.lag)
+		all.svc.Merge(s.svc)
 		all.sent += s.sent
 		all.ok += s.ok
 		for k, v := range s.statuses {
@@ -223,4 +239,11 @@ func (g *generator) send() string {
 	io.Copy(io.Discard, res.Body)
 	res.Body.Close()
 	return strconv.Itoa(res.StatusCode)
+}
+
+func summarize(h *hdrhistogram.Histogram) LatencySummary {
+	return LatencySummary{
+		P50: h.ValueAtQuantile(50), P90: h.ValueAtQuantile(90), P99: h.ValueAtQuantile(99),
+		P999: h.ValueAtQuantile(99.9), Max: h.Max(), Mean: h.Mean(),
+	}
 }
