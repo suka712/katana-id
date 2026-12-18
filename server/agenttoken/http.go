@@ -16,7 +16,16 @@ import (
 // A good token gets 200 with its claims as JSON, plus Katana-User,
 // Katana-Agent, Katana-Scope and Katana-Task headers for proxies to pass on.
 // A bad one gets 401 with {"active":false,"error":code}.
-func VerifyHandler(v *Verifier, defaultAudience string) http.Handler {
+//
+// With WithAuthorizer, a good token must also be allowed the request: if
+// not, 403 with {"active":false,"error":"denied","rule":...}; a request the
+// authorizer can't read gets 400 invalid_request. "active" is true only on a
+// 200, so a client that reads nothing else still refuses what it should.
+func VerifyHandler(v *Verifier, defaultAudience string, opts ...HandlerOption) http.Handler {
+	var o handlerOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		token, ok := bearer(r.Header.Get("Authorization"))
@@ -48,12 +57,49 @@ func VerifyHandler(v *Verifier, defaultAudience string) http.Handler {
 		}
 		h := w.Header()
 		h.Set("Content-Type", "application/json")
+		if o.authorize != nil {
+			allow, rule, err := o.authorize(r, &c)
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				b := append([]byte(`{"active":false,"error":"invalid_request","error_description":`), appendString(nil, err.Error())...)
+				w.Write(append(b, '}'))
+				return
+			}
+			if rule != "" {
+				h.Set("Katana-Rule", rule)
+			}
+			if !allow {
+				h.Set("WWW-Authenticate", `Bearer error="insufficient_scope", error_description="the policy does not allow this request"`)
+				w.WriteHeader(http.StatusForbidden)
+				b := append([]byte(`{"active":false,"error":"denied","rule":`), appendString(nil, rule)...)
+				w.Write(append(b, '}'))
+				return
+			}
+		}
 		h.Set("Katana-User", c.Subject)
 		h.Set("Katana-Agent", c.Actor.Subject)
 		h.Set("Katana-Scope", c.Scope)
 		h.Set("Katana-Task", c.TaskID)
 		w.Write(activeJSON(&c))
 	})
+}
+
+// A HandlerOption changes what VerifyHandler checks.
+type HandlerOption func(*handlerOptions)
+
+// An Authorizer decides whether a request with a good token may go ahead.
+// rule names what decided, for the Katana-Rule header and the 403's body; it
+// may be empty. An error means the request can't be decided as sent (400).
+type Authorizer func(r *http.Request, c *Claims) (allow bool, rule string, err error)
+
+type handlerOptions struct {
+	authorize Authorizer
+}
+
+// WithAuthorizer makes VerifyHandler ask authorize about every request whose
+// token is good.
+func WithAuthorizer(authorize Authorizer) HandlerOption {
+	return func(o *handlerOptions) { o.authorize = authorize }
 }
 
 func bearer(h string) (string, bool) {

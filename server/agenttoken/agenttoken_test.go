@@ -622,3 +622,43 @@ func TestGrantIDInToken(t *testing.T) {
 		t.Fatalf("a token without a grant carries grant_id: %s", raw)
 	}
 }
+
+func TestVerifyHandlerAuthorizer(t *testing.T) {
+	f := setup(t, 0)
+	tok, _ := f.issue(t, "u")
+	h := VerifyHandler(f.v, "calendar", WithAuthorizer(func(r *http.Request, c *Claims) (bool, string, error) {
+		switch a := r.Header.Get("Katana-Action"); {
+		case a == "":
+			return false, "", errors.New(`send the action as Katana-Action: <action>`)
+		case a == "events.create" && c.Subject == "u":
+			return true, "line 1", nil
+		}
+		return false, `line "2"`, nil
+	}))
+	call := func(auth, action string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/verify", nil)
+		req.Header.Set("Authorization", auth)
+		req.Header.Set("Katana-Action", action)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := call("Bearer "+tok, "events.create"); rec.Code != 200 || rec.Header().Get("Katana-Rule") != "line 1" || rec.Header().Get("Katana-User") != "u" {
+		t.Fatalf("allowed: %d %v %s", rec.Code, rec.Header(), rec.Body)
+	}
+	rec := call("Bearer "+tok, "events.delete")
+	var body map[string]any
+	if json.Unmarshal(rec.Body.Bytes(), &body) != nil || rec.Code != 403 || body["active"] != false || body["rule"] != `line "2"` || body["error"] != "denied" {
+		t.Fatalf("denied: %d %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Header().Get("WWW-Authenticate"), "insufficient_scope") || rec.Header().Get("Katana-User") != "" {
+		t.Fatalf("denied headers: %v", rec.Header())
+	}
+	if rec := call("Bearer "+tok, ""); rec.Code != 400 || !strings.Contains(rec.Body.String(), `"active":false,"error":"invalid_request","error_description":"send the action as Katana-Action: \u003caction\u003e"`) {
+		t.Fatalf("undecidable: %d %s", rec.Code, rec.Body)
+	}
+	// A bad token never reaches the authorizer.
+	if rec := call("Bearer junk", "events.create"); rec.Code != 401 {
+		t.Fatalf("bad token: %d", rec.Code)
+	}
+}

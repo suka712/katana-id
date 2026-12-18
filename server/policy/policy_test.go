@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"gitlab.com/nauri/katana-id/server/agenttoken"
 )
 
 const calendar = `
@@ -170,5 +172,19 @@ deny * if not (u == 1 or v == 2)`)
 		if !strings.Contains(got, want) {
 			t.Errorf("missing:\n%s\n\nin:\n%s", want, got)
 		}
+	}
+}
+
+func TestInputFromClaims(t *testing.T) {
+	p, err := Compile(`allow events.create if resource.owner == user and agent == "scheduler-7" and "events:create" in scopes and audience == "calendar" and task == "t1"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &agenttoken.Claims{Subject: "u1", Actor: agenttoken.Actor{Subject: "scheduler-7"}, Scope: "events:read events:create", Audience: "calendar", TaskID: "t1"}
+	if !p.Allowed(Input(c, "events.create", map[string]any{"owner": "u1"})) {
+		t.Fatal("denied")
+	}
+	if p.Allowed(Input(c, "events.create", nil)) {
+		t.Fatal("allowed without a resource")
 	}
 }
