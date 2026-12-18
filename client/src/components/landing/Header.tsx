@@ -4,7 +4,7 @@ import { SignInButton } from "./bits";
 const nav = [
   { label: "Demo", href: "#demo" },
   { label: "API", href: "#api" },
-  { label: "Docs", href: "https://docs.katanaid.com/" },
+  { label: "Docs", href: "https://gitlab.com/nauri/katana-id/-/blob/main/server/api/AGENTS.md" },
   { label: "Source", href: "https://gitlab.com/nauri/katana-id" },
 ];
 

@@ -2,18 +2,18 @@ import { useRef } from "react";
 import { Header } from "@/components/landing/Header";
 import { Hero } from "@/components/landing/Hero";
 import { Statement } from "@/components/landing/Statement";
-import { Demo } from "@/components/landing/Demo";
+import { TokenDemo } from "@/components/landing/TokenDemo";
 import { Api } from "@/components/landing/Api";
 import { Closing } from "@/components/landing/Closing";
 import { Footer } from "@/components/landing/Footer";
 
 const LandingPage = () => {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const demoRef = useRef<HTMLButtonElement>(null);
   const tryDemo = () => {
     document.getElementById("demo")?.scrollIntoView({
       behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
     });
-    inputRef.current?.focus({ preventScroll: true });
+    demoRef.current?.focus({ preventScroll: true });
   };
 
   return (
@@ -28,7 +28,7 @@ const LandingPage = () => {
       <main>
         <Hero onTry={tryDemo} />
         <Statement />
-        <Demo inputRef={inputRef} />
+        <TokenDemo focusRef={demoRef} />
         <Api />
         <Closing />
       </main>

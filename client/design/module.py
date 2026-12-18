@@ -61,18 +61,18 @@ box("body", (4, 4, 2.6), (0, 0, 0), SHELL, bevel=.42, seg=10)
 # Orange face plate sitting proud of the top
 box("plate", (3.4, 3.4, .44), (0, 0, 1.36), ORANGE, bevel=.36, seg=8)
 TOP = 1.58
-# Display well and split-flap cards reading 15:30
+# Display well and split-flap cards reading 05:00, a token's life
 box("well", (2.3, 1.0, .06), (0, .1, TOP), DARK, bevel=.05)
-for i, (ch, x) in enumerate(zip("1530", (-.82, -.38, .38, .82))):
+for i, (ch, x) in enumerate(zip("0500", (-.82, -.38, .38, .82))):
     box("card", (.4, .78, .04), (x, .1, TOP + .04), CARD, bevel=.03)
     box("split", (.42, .018, .012), (x, .1, TOP + .066), DARK)
     text(ch, .78, (x, .03, TOP + .062), INK, extrude=.002)
 for y in (.25, -.05):
     cyl("dot", .045, .02, (0, y, TOP + .05), INK)
 # Engraved-looking labels on the plate
-text("DATE / TIME", .2, (0, .9, TOP + .005), ORANGE_D, extrude=.003)
-text("UTC+07", .2, (-.95, -.75, TOP + .005), ORANGE_D, extrude=.003, align="LEFT")
-text("VI   EN", .2, (.95, -.75, TOP + .005), ORANGE_D, extrude=.003, align="RIGHT")
+text("TOKEN LIFE", .2, (0, .9, TOP + .005), ORANGE_D, extrude=.003)
+text("ED25519", .2, (-.95, -.75, TOP + .005), ORANGE_D, extrude=.003, align="LEFT")
+text("ACT  AUD", .2, (.95, -.75, TOP + .005), ORANGE_D, extrude=.003, align="RIGHT")
 # Clear cover with four screws
 box("cover", (2.95, 2.95, .2), (0, 0, TOP + .17), GLASS, bevel=.14, seg=6)
 for sx in (-1.28, 1.28):

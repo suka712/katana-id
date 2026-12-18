@@ -10,7 +10,7 @@ const Line = ({ children, delay, className }: { children: string; delay: number;
 
 const Intro = () => (
   <p className="tag max-w-[17rem] text-[0.85rem] text-ink">
-    An API that reads dates and times the way people type them, in Vietnamese and English.
+    Short-lived, scoped tokens for AI agents acting for people. Every tool checks them before it does anything.
   </p>
 );
 
@@ -23,21 +23,21 @@ export const Hero = ({ onTry }: { onTry: () => void }) => (
         <Intro />
       </div>
       <h1 className="wide self-end pb-10 pl-1 text-[clamp(3.6rem,6.5vw,8rem)] text-ink">
-        <span className="sr-only">Messy dates in, clean JSON out</span>
+        <span className="sr-only">Scoped tokens for AI agents</span>
         <span aria-hidden>
-          <Line delay={150}>Messy</Line>
-          <Line delay={260} className="pl-[15vw]">dates</Line>
+          <Line delay={150}>Scoped</Line>
+          <Line delay={260} className="pl-[15vw]">tokens</Line>
         </span>
       </h1>
       <div className="border-l border-rule px-6 pt-[12vh]">
-        <Tag name="Reads" value="vi, en" />
+        <Tag name="Signed" value="Ed25519" />
       </div>
 
       <div className="col-span-3 grid grid-cols-[30%_1fr_16%] border-y border-rule">
         <div className="cells draw border-r border-rule" style={{ animationDelay: "100ms" }} />
         <div className="hatch draw" style={{ animationDelay: "250ms" }} />
         <div className="border-l border-rule px-6 pt-5">
-          <Tag name="Returns" value="ISO 8601 JSON" />
+          <Tag name="Lives" value="5 minutes" />
         </div>
       </div>
 
@@ -52,19 +52,19 @@ export const Hero = ({ onTry }: { onTry: () => void }) => (
             </svg>
           </span>
           <span className="tag flex flex-1 items-center justify-center text-[0.95rem] text-ink group-hover:text-signal">
-            Try the demo
+            See a token
           </span>
         </button>
       </div>
       <div className="flex flex-col justify-between pt-6">
         <p aria-hidden className="wide pl-[15vw] text-[clamp(3.6rem,6.5vw,8rem)] text-ink">
-          <Line delay={380}>Clean</Line>
-          <Line delay={480}>JSON</Line>
+          <Line delay={380}>For AI</Line>
+          <Line delay={480}>agents</Line>
         </p>
         <div className="mb-9 ml-[15vw] flex items-center gap-0">
           <Square />
           <span className="draw h-px flex-1 bg-rule" style={{ animationDelay: "700ms" }} />
-          <Tag name="Time zone" value="Asia/Ho_Chi_Minh" className="pl-4 pr-10" />
+          <Tag name="Exchange" value="RFC 8693" className="pl-4 pr-10" />
         </div>
       </div>
       <div className="relative border-l border-rule">
@@ -73,7 +73,7 @@ export const Hero = ({ onTry }: { onTry: () => void }) => (
 
       <img
         src="/module.webp"
-        alt="An off-white hardware module with an orange face and a flip clock reading 15:30, cables running out to the left"
+        alt="An off-white hardware module with an orange face and a flip clock reading 05:00, cables running out to the left"
         width={1600}
         height={1008}
         className="arrive pointer-events-none absolute left-[-3%] top-[30%] w-[min(48vw,940px)]"
@@ -85,23 +85,23 @@ export const Hero = ({ onTry }: { onTry: () => void }) => (
     <div className="px-5 pb-0 pt-12 sm:px-8 lg:hidden">
       <Square className="mb-6" />
       <h1 className="wide text-[clamp(2.9rem,14.5vw,6.5rem)] text-ink">
-        <Line delay={150}>Messy</Line>
-        <Line delay={240}>dates</Line>
+        <Line delay={150}>Scoped</Line>
+        <Line delay={240}>tokens</Line>
       </h1>
       <img
         src="/module.webp"
-        alt="An off-white hardware module with an orange face and a flip clock reading 15:30, cables running out to the left"
+        alt="An off-white hardware module with an orange face and a flip clock reading 05:00, cables running out to the left"
         width={1600}
         height={1008}
         className="arrive -ml-5 my-2 w-[110%] max-w-[640px] sm:-ml-8"
       />
       <p className="wide text-right text-[clamp(2.9rem,14.5vw,6.5rem)] text-ink">
-        <Line delay={330}>Clean</Line>
-        <Line delay={420}>JSON</Line>
+        <Line delay={330}>For AI</Line>
+        <Line delay={420}>agents</Line>
       </p>
       <div className="mt-10 grid gap-8 border-t border-rule pt-8 sm:grid-cols-2">
         <Intro />
-        <Tag name="Returns" value="ISO 8601 JSON" />
+        <Tag name="Lives" value="5 minutes" />
       </div>
       <button onClick={onTry} className="mt-10 -mx-5 flex h-[76px] w-[calc(100%+2.5rem)] items-stretch border-t border-rule bg-panel sm:-mx-8 sm:w-[calc(100%+4rem)]">
         <span className="flex w-[76px] items-center justify-center bg-signal text-paper">
@@ -109,7 +109,7 @@ export const Hero = ({ onTry }: { onTry: () => void }) => (
             <path d="M0 6h14M9 1l5 5-5 5" stroke="currentColor" strokeWidth="1.6" />
           </svg>
         </span>
-        <span className="tag flex flex-1 items-center justify-center text-[0.95rem] text-ink">Try the demo</span>
+        <span className="tag flex flex-1 items-center justify-center text-[0.95rem] text-ink">See a token</span>
       </button>
     </div>
   </section>

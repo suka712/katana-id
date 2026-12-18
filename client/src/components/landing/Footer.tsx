@@ -10,7 +10,7 @@ export const Footer = () => (
     </div>
     <nav aria-label="Footer" className="tag flex flex-wrap gap-x-8 gap-y-3 text-[0.8rem] lg:px-8">
       <Link to="/signin" className={link}>Sign in</Link>
-      <a href="https://docs.katanaid.com/" className={link}>Docs</a>
+      <a href="https://gitlab.com/nauri/katana-id/-/blob/main/server/api/AGENTS.md" className={link}>Docs</a>
       <a href="https://gitlab.com/nauri/katana-id" className={link}>Source</a>
     </nav>
     <p className="text-soft lg:px-8">

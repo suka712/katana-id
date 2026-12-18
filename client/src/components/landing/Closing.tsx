@@ -23,7 +23,7 @@ export const Closing = () => {
     <section className="relative overflow-hidden border-b border-rule">
       <div className="grid lg:grid-cols-[25%_1fr_25%]">
         <div className="relative hidden border-r border-rule lg:block">
-          <Tag name="Text in" className="absolute left-8 top-14" />
+          <Tag name="Token in" className="absolute left-8 top-14" />
           <div className="absolute inset-x-0 top-14 h-[460px]">
             <Wires />
           </div>
@@ -31,24 +31,26 @@ export const Closing = () => {
         </div>
         <div className="flex flex-col items-center px-5 pt-24 text-center sm:px-8 lg:pt-32">
           <h2 className="wide text-[clamp(2.4rem,5.6vw,6rem)] text-ink">
-            500 tries
-            <br />a day
+            Run it
+            <br />
+            yourself
           </h2>
           <p className="mt-8 max-w-sm text-[1.02rem] leading-relaxed text-soft">
-            Sign in with your email to keep going after the 3 free tries. There's no password to make.
+            The issuer, the verifier and the benchmarks are open source, with a guide to the API.
           </p>
-          {user ? (
-            <a href="#demo" className="tag mt-10 inline-flex h-14 items-center border-l-[3px] border-signal bg-ink px-16 text-[0.8rem] text-paper">
-              Back to the demo
-            </a>
-          ) : (
-            <Link
-              to="/signin"
-              className="tag mt-10 inline-flex h-14 items-center border-l-[3px] border-signal bg-ink px-16 text-[0.8rem] text-paper hover:bg-black"
+          <div className="mt-10 flex flex-col items-center gap-4 sm:flex-row">
+            <a
+              href="https://gitlab.com/nauri/katana-id/-/blob/main/server/api/AGENTS.md"
+              className="tag inline-flex h-14 items-center border-l-[3px] border-signal bg-ink px-12 text-[0.8rem] text-paper hover:bg-black"
             >
-              Sign in
-            </Link>
-          )}
+              Read the guide
+            </a>
+            {!user && (
+              <Link to="/signin" className="tag inline-flex h-14 items-center border border-ink px-12 text-[0.8rem] text-ink hover:bg-panel">
+                Sign in
+              </Link>
+            )}
+          </div>
           <img
             src="/module-front.webp"
             alt=""
@@ -58,7 +60,7 @@ export const Closing = () => {
           />
         </div>
         <div className="relative hidden border-l border-rule lg:block">
-          <Tag name="JSON out" className="absolute right-8 top-14 text-right" />
+          <Tag name="Answer out" className="absolute right-8 top-14 text-right" />
           <div className="absolute inset-x-0 top-14 h-[460px]">
             <Wires flip />
           </div>

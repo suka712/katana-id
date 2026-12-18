@@ -1,36 +1,30 @@
-const request = `curl https://api.katanaid.com/v1/normalize/datetime \\
-  -H "Authorization: Bearer $KATANA_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "input": "thứ 2 tuần sau lúc 3h chiều",
-    "context": {
-      "reference_time": "2026-12-16T17:00:00+07:00",
-      "timezone": "Asia/Ho_Chi_Minh",
-      "locales": ["vi", "en"]
-    }
-  }'`;
+const request = `curl https://api.katanaid.com/v1/token \\
+  -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \\
+  -d subject_token=$GRANT \\
+  -d subject_token_type=urn:katana:token-type:grant \\
+  -d actor_token=scheduler-7 \\
+  -d actor_token_type=urn:katana:token-type:agent-id \\
+  -d audience=calendar \\
+  -d scope=events:create \\
+  -d task_id=book-standup`;
 
 const response = `{
-  "normalizer": "datetime",
-  "status": "ok",
-  "result": {
-    "type": "instant",
-    "start": "2026-12-21T15:00:00+07:00",
-    "granularity": "hour",
-    "timezone": "Asia/Ho_Chi_Minh",
-    "language": "vi"
-  },
-  "confidence": 0.94,
-  "alternatives": []
+  "access_token": "eyJhbGciOiJFZERTQSIs...",
+  "issued_token_type":
+    "urn:ietf:params:oauth:token-type:access_token",
+  "token_type": "Bearer",
+  "expires_in": 300,
+  "scope": "events:create",
+  "task_id": "book-standup"
 }`;
 
-const Cube = () => (
-  <svg viewBox="0 0 100 104" className="w-24" aria-hidden>
-    <path d="M50 2 92 22 50 42 8 22Z" fill="#f0915a" />
-    <path d="M8 22 50 42v60L8 82Z" fill="#e86f2c" />
-    <path d="M92 22 50 42v60l42-20Z" fill="#d55f20" />
-  </svg>
-);
+const check = `curl -X POST https://api.katanaid.com/v1/verify \\
+  -H "Authorization: Bearer $TOKEN" \\
+  -H "Katana-Audience: calendar"
+
+{"active":true,
+ "act":{"sub":"scheduler-7"},
+ "scope":"events:create", ...}`;
 
 const Panel = ({
   dark,
@@ -65,25 +59,20 @@ const Code = ({ children, label }: { children: string; label: string }) => (
 export const Api = () => (
   <section id="api" className="scroll-mt-[72px] border-b border-rule lg:scroll-mt-[88px]">
     <div className="px-5 pb-12 pt-20 sm:px-8 lg:px-[30%] lg:pb-16 lg:pt-28">
-      <h2 className="wide text-[clamp(2.2rem,4.4vw,4.5rem)] text-ink">One call</h2>
+      <h2 className="wide text-[clamp(2.2rem,4.4vw,4.5rem)] text-ink">Two calls</h2>
       <p className="mt-6 max-w-xl text-[1.02rem] leading-relaxed text-soft">
-        Send the text with the moment it was written and where. Get back the time it means.
+        The agent trades the user's grant for a token. The tool checks the token, in Go with no network call or over HTTP from any language.
       </p>
     </div>
     <div className="grid border-t border-rule lg:min-h-[600px] lg:grid-cols-3">
-      <Panel dark title="Request" note="POST">
-        <Code label="Example request">{request}</Code>
+      <Panel dark title="Ask" note="POST /v1/token">
+        <Code label="Token request">{request}</Code>
       </Panel>
-      <Panel title="Response" note="200" className="border-rule max-lg:border-b lg:border-r">
-        <Code label="Example response">{response}</Code>
+      <Panel title="Get" note="200" className="border-rule max-lg:border-b lg:border-r">
+        <Code label="Token response">{response}</Code>
       </Panel>
-      <Panel title="API keys" note="Soon" className="bg-panel">
-        <div className="flex flex-col items-center gap-10 pt-6">
-          <Cube />
-          <p className="max-w-xs text-center text-[0.95rem] leading-relaxed text-soft">
-            Keys for your own apps are on the way. Until then, the demo gives you 500 tries a day once you sign in.
-          </p>
-        </div>
+      <Panel title="Check" note="POST /v1/verify" className="bg-panel">
+        <Code label="Checking a token">{check}</Code>
       </Panel>
     </div>
   </section>
