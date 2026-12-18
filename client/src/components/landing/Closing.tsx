@@ -54,7 +54,7 @@ export const Closing = () => {
           <img
             src="/verifier-front.webp"
             alt=""
-            width={1468}
+            width={1534}
             height={812}
             className="mt-16 -mb-[6%] w-[min(92vw,640px)]"
           />

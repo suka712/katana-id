@@ -3,45 +3,36 @@ import { cn } from "@/lib/utils";
 import geo from "./verifier.json";
 
 // The hero's verifier box: a rendered still (design/verifier.py) with a live layer drawn over it.
-// The render's camera is orthographic, so every flat face of the box maps to the picture by one
-// affine matrix built from the projected axes in verifier.json. Cards slide into the intake slot,
-// the lights under the glass read them, and answers slide out of the other side. The traffic is
-// simulated in the browser; the page says so.
+// The render's camera is orthographic, so a world point maps to the picture by one affine map
+// built from the projected axes in verifier.json. Tokens stream along lanes into seven intake
+// valves, each one's route lights up across the board under the glass, and its answer leaves
+// through one of five outlets. The traffic is simulated in the browser; the page says so.
 
 type V = [number, number];
 const X = geo.x as V, Y = geo.y as V, Z = geo.z as V, O = geo.origin as V;
-const { L, D, ledZ } = geo.box;
-const IN = geo.slotIn, OUT = geo.slotOut;
+const { ledZ } = geo.box;
+const P = geo.ports;
 const at = (x: number, y: number, z: number): V => [
   O[0] + X[0] * x + Y[0] * y + Z[0] * z,
   O[1] + X[1] * x + Y[1] * y + Z[1] * z,
 ];
-const neg = (v: V): V => [-v[0], -v[1]];
 
 const VIOLET = "167,134,255";
 const CORAL = "255,128,108";
-const INK = "#ece8f4";
-
-const traffic = [
-  { agent: "scheduler-7", tool: "calendar" },
-  { agent: "mailer-2", tool: "email" },
-  { agent: "researcher-1", tool: "github" },
-  { agent: "billing-4", tool: "stripe" },
-  { agent: "support-3", tool: "tickets" },
-];
-const refusals = ["wrong_audience", "expired", "revoked", "bad_signature"];
-
-type Job = { t0: number; agent: string; tool: string; ok: boolean; why: string; bits: number[]; told?: boolean };
-
-// Timeline of one job, in ms after it starts
-const T_IN = 1300, T_READ = 520, T_OUT = 1500;
-const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-const out = (t: number) => 1 - Math.pow(1 - t, 3);
-const clamp = (t: number) => Math.min(1, Math.max(0, t));
-
 const COLS = geo.leds.cols, ROWS = geo.leds.rows, PITCH = geo.leds.pitch;
+const IN_REACH = 4.1, OUT_REACH = 1.9;
 
-export type Tally = { ok: number; refused: number; last: Job | null };
+// A streak of light on a lane: `head` is its distance along the lane, from the far end for an
+// intake (the mouth is at IN_REACH) and from the mouth for an outlet.
+type Streak = { lane: number; head: number; len: number; speed: number; ok: boolean; stop: number };
+// A token's route across the board: up its intake's column to its outlet's row, then across.
+type Route = { col: number; row: number; t: number; dur: number; out: number; ok: boolean };
+
+export type Tally = { ok: number; refused: number };
+
+const ledIndex = (i: number, j: number) => i * ROWS + j;
+const colOf = (x: number) => Math.max(0, Math.min(COLS - 1, Math.round(x / PITCH + (COLS - 1) / 2)));
+const rowOf = (y: number) => Math.max(0, Math.min(ROWS - 1, Math.round(y / PITCH + (ROWS - 1) / 2)));
 
 export const VerifierBox = ({
   className,
@@ -65,17 +56,20 @@ export const VerifierBox = ({
   useEffect(() => {
     const el = canvas.current!, box = wrap.current!;
     const ctx = el.getContext("2d")!;
-    let s = 1, dpr = 1, raf = 0, visible = true, last = performance.now(), clock = 0, nextJob = 400;
-    const jobs: Job[] = [];
+    let s = 1, raf = 0, visible = true, last = performance.now(), clock = 0;
+    let spawnDebt = 0, burstUntil = 0, nextBurst = 2500, lastTold = 0;
+    const ins: Streak[] = [], outs: Streak[] = [], routes: Route[] = [];
     const led = new Float32Array(COLS * ROWS);
-    const tint = new Uint8Array(COLS * ROWS); // 0 violet, 1 coral
-    const tally: Tally = { ok: 0, refused: 0, last: null };
+    const tint = new Uint8Array(COLS * ROWS);
+    const inGlow = new Float32Array(P.inX.length), outGlow = new Float32Array(P.outY.length);
+    const outTint = new Uint8Array(P.outY.length);
+    const tally: Tally = { ok: 0, refused: 0 };
 
     const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = box.clientWidth;
       el.width = Math.round(w * dpr);
-      el.height = Math.round((w * geo.size[1]) / geo.size[0] * dpr);
+      el.height = Math.round(((w * geo.size[1]) / geo.size[0]) * dpr);
       s = (w / geo.size[0]) * dpr;
     };
     resize();
@@ -84,229 +78,238 @@ export const VerifierBox = ({
     const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting));
     io.observe(box);
 
-    // Set the drawing space to a plane through `origin` spanned by world directions u and v
-    const plane = (origin: V, u: V, v: V) =>
-      ctx.setTransform(s * u[0], s * u[1], s * v[0], s * v[1], s * origin[0], s * origin[1]);
+    // Points along the lanes, in picture pixels
+    const inLane = (k: number, d: number) => at(P.inX[k], P.inY - IN_REACH + d, P.z);
+    const outLane = (k: number, d: number) => at(P.outX + d, P.outY[k], P.z);
 
-    const spawn = (t: number) => {
-      const pick = traffic[Math.floor(Math.random() * traffic.length)];
-      const ok = Math.random() > 0.2;
-      const bits = Array.from({ length: COLS }, () => Math.floor(Math.random() * 1024));
-      jobs.push({ t0: t, ...pick, ok, why: ok ? "accepted" : refusals[Math.floor(Math.random() * refusals.length)], bits });
-    };
+    const newIn = (): Streak => ({
+      lane: Math.floor(Math.random() * P.inX.length),
+      head: 0,
+      len: 0.3 + Math.random() * 0.7,
+      speed: 5 + Math.random() * 5,
+      ok: true,
+      stop: IN_REACH,
+    });
+    const newOut = (lane: number, ok: boolean): Streak => ({
+      lane,
+      head: 0,
+      len: ok ? 0.3 + Math.random() * 0.6 : 0.25,
+      speed: ok ? 6 + Math.random() * 5 : 3,
+      ok,
+      stop: ok ? OUT_REACH : 0.55 + Math.random() * 0.3,
+    });
 
-    const roundRect = (x: number, y: number, w: number, h: number, r: number) => {
+    // Lanes: faint rails, brighter near the box
+    const rail = (a: V, b: V) => {
+      const g = ctx.createLinearGradient(a[0], a[1], b[0], b[1]);
+      g.addColorStop(0, `rgba(${VIOLET},0)`);
+      g.addColorStop(1, `rgba(${VIOLET},0.22)`);
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
-      ctx.roundRect(x, y, w, h, r);
-    };
-
-    // An incoming card: lies flat at the slot's height, text along +x, its top toward the slot
-    const drawCard = (job: Job, yc: number, alpha: number) => {
-      const w = IN.w * 0.8, d = 0.78;
-      ctx.save();
-      plane(at(0, 0, IN.z), X, neg(Y));
-      // Hide what has gone through the face: drawing y is -world y, so keep world y < -D/2
-      ctx.beginPath();
-      ctx.rect(-L, D / 2, 2 * L, 20);
-      ctx.clip();
-      ctx.translate(IN.x, -yc);
-      ctx.globalAlpha = alpha;
-      // thickness
-      ctx.fillStyle = "#08060c";
-      roundRect(-w / 2 + 0.02, -d / 2 + 0.035, w, d, 0.06);
-      ctx.fill();
-      ctx.fillStyle = "#1b1624";
-      roundRect(-w / 2, -d / 2, w, d, 0.06);
-      ctx.fill();
-      ctx.lineWidth = 0.014;
-      ctx.strokeStyle = `rgba(${VIOLET},0.9)`;
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
       ctx.stroke();
-      ctx.fillStyle = `rgba(${VIOLET},1)`;
-      ctx.fillRect(-w / 2 + 0.08, -d / 2 + 0.1, 0.1, 0.1);
-      ctx.fillStyle = INK;
-      ctx.font = "600 0.13px Archivo, sans-serif";
-      ctx.fillText(job.agent, -w / 2 + 0.26, -d / 2 + 0.19);
-      ctx.fillStyle = "rgba(236,232,244,0.55)";
-      ctx.font = "500 0.1px Archivo, sans-serif";
-      ctx.fillText(`aud ${job.tool}`, -w / 2 + 0.08, d / 2 - 0.2);
-      ctx.fillText("exp 5:00", -w / 2 + 0.08, d / 2 - 0.08);
-      ctx.restore();
     };
 
-    // An answer card: slides out of the right face along +x
-    const drawAnswer = (job: Job, xc: number, drop: number, alpha: number) => {
-      const w = OUT.w * 0.8, d = 0.62;
-      ctx.save();
-      plane(at(0, 0, OUT.z - drop), Y, X);
+    // A streak: a bright head fading back along its tail, with a soft halo
+    const drawStreak = (a: V, b: V, rgb: string, alpha: number) => {
+      const g = ctx.createLinearGradient(a[0], a[1], b[0], b[1]);
+      g.addColorStop(0, `rgba(${rgb},0)`);
+      g.addColorStop(0.75, `rgba(${rgb},${0.9 * alpha})`);
+      g.addColorStop(1, `rgba(255,255,255,${alpha})`);
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.rect(-D, L / 2, 2 * D, 20); // drawing y is world x: keep x > L/2
-      ctx.clip();
-      ctx.translate(OUT.y, xc);
-      ctx.globalAlpha = alpha;
-      const c = job.ok ? VIOLET : CORAL;
-      ctx.fillStyle = "#08060c";
-      roundRect(-w / 2 + 0.03, -d / 2 + 0.03, w, d, 0.06);
-      ctx.fill();
-      ctx.fillStyle = job.ok ? `rgba(${VIOLET},1)` : "#1b1624";
-      roundRect(-w / 2, -d / 2, w, d, 0.06);
-      ctx.fill();
-      ctx.lineWidth = 0.014;
-      ctx.strokeStyle = `rgba(${c},1)`;
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
       ctx.stroke();
-      ctx.fillStyle = job.ok ? "#120e1a" : `rgba(${CORAL},1)`;
-      ctx.font = "700 0.2px Archivo, sans-serif";
-      ctx.fillText(job.ok ? "200" : "401", -w / 2 + 0.09, -d / 2 + 0.27);
-      ctx.font = "500 0.105px Archivo, sans-serif";
-      ctx.fillText(job.why, -w / 2 + 0.09, d / 2 - 0.12);
-      ctx.restore();
+      ctx.strokeStyle = `rgba(${rgb},${0.14 * alpha})`;
+      ctx.lineWidth = 9;
+      ctx.stroke();
     };
 
-    // Soft light on a face around a slot
-    const slotGlow = (front: boolean, k: number, rgb: string) => {
-      if (k <= 0.01) return;
-      ctx.save();
-      if (front) plane(at(IN.x, -D / 2 - 0.01, IN.z), X, neg(Z));
-      else plane(at(L / 2 + 0.01, OUT.y, OUT.z), Y, neg(Z));
-      ctx.globalCompositeOperation = "lighter";
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      g.addColorStop(0, `rgba(${rgb},${0.55 * k})`);
+    const glowAt = (p: V, r: number, rgb: string, k: number) => {
+      if (k < 0.02) return;
+      const g = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], r);
+      g.addColorStop(0, `rgba(${rgb},${0.75 * k})`);
       g.addColorStop(1, `rgba(${rgb},0)`);
-      ctx.scale(1, 0.32);
       ctx.fillStyle = g;
-      ctx.fillRect(-1, -1, 2, 2);
-      ctx.restore();
+      ctx.fillRect(p[0] - r, p[1] - r, 2 * r, 2 * r);
     };
 
     const drawLeds = () => {
       ctx.save();
-      plane(at(0, 0, ledZ), X, neg(Y));
-      ctx.globalCompositeOperation = "lighter";
+      const o = at(0, 0, ledZ);
+      ctx.transform(X[0], X[1], -Y[0], -Y[1], o[0], o[1]);
       for (let i = 0; i < COLS; i++) {
         for (let j = 0; j < ROWS; j++) {
-          const v = led[i * ROWS + j];
+          const v = led[ledIndex(i, j)];
           if (v < 0.02) continue;
           const x = (i - (COLS - 1) / 2) * PITCH, y = -(j - (ROWS - 1) / 2) * PITCH;
-          const rgb = tint[i * ROWS + j] ? CORAL : VIOLET;
-          ctx.fillStyle = `rgba(${rgb},${0.16 * v})`;
-          ctx.fillRect(x - 0.11, y - 0.11, 0.22, 0.22);
-          ctx.fillStyle = `rgba(${rgb},${0.9 * v})`;
+          const rgb = tint[ledIndex(i, j)] ? CORAL : VIOLET;
+          ctx.fillStyle = `rgba(${rgb},${0.18 * v})`;
+          ctx.fillRect(x - 0.12, y - 0.12, 0.24, 0.24);
+          ctx.fillStyle = `rgba(${rgb},${0.95 * v})`;
           ctx.fillRect(x - 0.045, y - 0.045, 0.09, 0.09);
-          if (v > 0.6) {
-            ctx.fillStyle = `rgba(255,255,255,${(v - 0.6) * 0.9})`;
-            ctx.fillRect(x - 0.025, y - 0.025, 0.05, 0.05);
+          if (v > 0.55) {
+            ctx.fillStyle = `rgba(255,255,255,${(v - 0.55) * 1.1})`;
+            ctx.fillRect(x - 0.026, y - 0.026, 0.052, 0.052);
           }
         }
       }
       ctx.restore();
     };
 
-    const frame = (now: number) => {
-      const dt = Math.min(64, now - last);
-      last = now;
-      // Off screen or in a background tab: draw nothing until it comes back
-      if (!visible || document.hidden) {
-        raf = requestAnimationFrame(frame);
-        return;
-      }
-      const running = !pausedRef.current && !still;
-      if (running) clock += dt;
-      const t = clock;
-
-      if (running) {
-        // Lights fade, a few twinkle while the box idles
-        const fade = Math.exp(-dt / 260);
-        for (let n = 0; n < led.length; n++) led[n] *= fade;
-        for (let n = 0; n < 2; n++) {
-          const k = Math.floor(Math.random() * led.length);
-          if (led[k] < 0.25) { led[k] = 0.25 + Math.random() * 0.2; tint[k] = 0; }
-        }
-        if (t >= nextJob) {
-          spawn(t);
-          nextJob = t + 850 + Math.random() * 700;
-        }
-      }
-
+    const draw = () => {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, el.width, el.height);
+      ctx.setTransform(s, 0, 0, s, 0, 0);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineCap = "round";
+      P.inX.forEach((_, k) => rail(inLane(k, 0), inLane(k, IN_REACH)));
+      P.outY.forEach((_, k) => rail(outLane(k, OUT_REACH), outLane(k, 0)));
+      for (const k of ins) {
+        const head = Math.min(k.head, k.stop), tail = Math.max(0, Math.min(k.head - k.len, k.stop));
+        if (head - tail > 0.005) drawStreak(inLane(k.lane, tail), inLane(k.lane, head), VIOLET, Math.min(1, k.head / 0.6));
+      }
+      for (const k of outs) {
+        const head = Math.min(k.head, k.stop), tail = Math.max(0, k.head - k.len);
+        const fade = k.ok
+          ? 1 - Math.max(0, (head - OUT_REACH * 0.45) / (OUT_REACH * 0.55))
+          : 1 - Math.max(0, (k.head - k.stop) / 0.5);
+        if (head - tail > 0.005 && fade > 0) drawStreak(outLane(k.lane, tail), outLane(k.lane, head), k.ok ? VIOLET : CORAL, fade);
+      }
+      const r = 0.42 * Math.hypot(X[0], X[1]);
+      P.inX.forEach((_, k) => glowAt(inLane(k, IN_REACH), r, VIOLET, inGlow[k]));
+      P.outY.forEach((_, k) => glowAt(outLane(k, 0), r, outTint[k] ? CORAL : VIOLET, outGlow[k]));
+      drawLeds();
+      ctx.globalCompositeOperation = "source-over";
+    };
 
-      let inGlow = 0, outGlow = 0, outRgb = VIOLET;
-      for (let n = jobs.length - 1; n >= 0; n--) {
-        const job = jobs[n];
-        const e = t - job.t0;
-        if (e > T_IN + T_READ + T_OUT) {
-          jobs.splice(n, 1);
-          continue;
+    const step = (dt: number) => {
+      clock += dt;
+      const sec = dt / 1000;
+
+      // Traffic swells and ebbs, with a burst every few seconds
+      if (clock > nextBurst) {
+        burstUntil = clock + 1100 + Math.random() * 700;
+        nextBurst = clock + 4000 + Math.random() * 3500;
+      }
+      const rate = 26 * (0.75 + 0.35 * Math.sin(clock / 2300)) * (clock < burstUntil ? 2.6 : 1);
+      spawnDebt += rate * sec;
+      while (spawnDebt >= 1) {
+        ins.push(newIn());
+        spawnDebt -= 1;
+      }
+
+      // Intakes: a streak that reaches its mouth is swallowed and its route starts
+      for (let n = ins.length - 1; n >= 0; n--) {
+        const k = ins[n];
+        const before = k.head;
+        k.head += k.speed * sec;
+        if (before < k.stop && k.head >= k.stop) {
+          inGlow[k.lane] = Math.min(1, inGlow[k.lane] + 0.7);
+          const out = Math.floor(Math.random() * P.outY.length);
+          routes.push({
+            col: colOf(P.inX[k.lane]),
+            row: rowOf(P.outY[out]),
+            t: 0,
+            dur: 260 + Math.random() * 220,
+            out,
+            ok: Math.random() > 0.07,
+          });
         }
-        // In: from far out to fully inside the slot
-        if (e < T_IN) {
-          const p = ease(clamp(e / T_IN));
-          const yc = IN.y - 4 + p * 4.6;
-          drawCard(job, yc, clamp(e / 250));
-          if (p > 0.7) inGlow = Math.max(inGlow, (p - 0.7) / 0.3);
-        }
-        // Read: a sweep crosses the lights from the intake side to the answer side
-        if (running && e >= T_IN && e < T_IN + T_READ) {
-          const p = (e - T_IN) / T_READ;
-          const col = Math.floor(p * COLS);
-          for (let i = Math.max(0, col - 1); i <= Math.min(COLS - 1, col); i++) {
-            for (let j = 0; j < ROWS; j++) {
-              if (job.bits[i] & (1 << j)) {
-                led[i * ROWS + j] = Math.max(led[i * ROWS + j], 0.95);
-                tint[i * ROWS + j] = 0;
-              }
+        if (k.head - k.len >= k.stop) ins.splice(n, 1);
+      }
+
+      // Routes: a light runs up the intake's column to the outlet's row, then across to the edge
+      for (let n = routes.length - 1; n >= 0; n--) {
+        const r = routes[n];
+        r.t += dt;
+        const p = Math.min(1, r.t / r.dur);
+        const up = r.row, across = COLS - 1 - r.col;
+        const d = p * (up + across);
+        const i = d <= up ? r.col : r.col + Math.round(d - up);
+        const j = d <= up ? Math.round(d) : r.row;
+        const here = ledIndex(i, j);
+        led[here] = Math.max(led[here], 1);
+        tint[here] = 0;
+        if (p >= 1) {
+          routes.splice(n, 1);
+          outs.push(newOut(r.out, r.ok));
+          outGlow[r.out] = Math.min(1, outGlow[r.out] + 0.8);
+          outTint[r.out] = r.ok ? 0 : 1;
+          if (r.ok) tally.ok++;
+          else {
+            tally.refused++;
+            for (let a = COLS - 2; a < COLS; a++) {
+              led[ledIndex(a, r.row)] = 1;
+              tint[ledIndex(a, r.row)] = 1;
             }
-          }
-        }
-        // Answer
-        if (e >= T_IN + T_READ) {
-          const q = (e - T_IN - T_READ) / T_OUT;
-          if (running && q < 0.06 && !job.told) {
-            job.told = true;
-            if (job.ok) tally.ok++;
-            else {
-              tally.refused++;
-              // a coral blot where the check failed
-              const ci = COLS - 3 + Math.floor(Math.random() * 3);
-              for (let i = ci - 1; i <= ci + 1; i++)
-                for (let j = 3; j < 7; j++) { led[i * ROWS + j] = 1; tint[i * ROWS + j] = 1; }
-            }
-            tally.last = job;
-            tallyRef.current?.({ ...tally });
-          }
-          const xc = OUT.x - 0.5 + out(clamp(q / 0.7)) * 1.5;
-          const drop = job.ok ? 0 : Math.pow(clamp((q - 0.35) / 0.65), 2) * 1.6;
-          const alpha = job.ok ? 1 - clamp((q - 0.4) / 0.45) : 1 - clamp((q - 0.4) / 0.5);
-          drawAnswer(job, xc, drop, alpha);
-          if (q < 0.4) {
-            outGlow = Math.max(outGlow, 1 - q / 0.4);
-            outRgb = job.ok ? VIOLET : CORAL;
           }
         }
       }
-      drawLeds();
-      slotGlow(true, inGlow, VIOLET);
-      slotGlow(false, outGlow, outRgb);
+      for (let n = outs.length - 1; n >= 0; n--) {
+        const k = outs[n];
+        k.head += k.speed * sec;
+        if (k.head - k.len > k.stop + (k.ok ? 0 : 0.5)) outs.splice(n, 1);
+      }
+
+      // Lights and mouths fade; a few lights idle
+      const fade = Math.exp(-dt / 220), mouthFade = Math.exp(-dt / 160);
+      for (let n = 0; n < led.length; n++) led[n] *= fade;
+      for (let n = 0; n < inGlow.length; n++) inGlow[n] *= mouthFade;
+      for (let n = 0; n < outGlow.length; n++) outGlow[n] *= mouthFade;
+      const idle = Math.floor(Math.random() * led.length);
+      if (led[idle] < 0.2) {
+        led[idle] = 0.22;
+        tint[idle] = 0;
+      }
+      if (clock - lastTold > 200) {
+        lastTold = clock;
+        tallyRef.current?.({ ...tally });
+      }
+    };
+
+    const frame = (now: number) => {
+      const dt = Math.min(50, now - last);
+      last = now;
+      if (visible && !document.hidden) {
+        if (!pausedRef.current) step(dt);
+        draw();
+      }
       raf = requestAnimationFrame(frame);
     };
 
     if (still) {
-      // One finished moment: a card going in, a row of lights read, an answer coming out
-      const a: Job = { t0: -800, ...traffic[0], ok: true, why: "accepted", bits: [] };
-      const b: Job = { t0: 0, ...traffic[1], ok: true, why: "accepted", bits: [] };
-      for (let i = 0; i < COLS; i++) for (let j = 0; j < ROWS; j++) led[i * ROWS + j] = (i * 7 + j * 3) % 5 === 0 ? 0.8 : 0.15;
+      // One moment of traffic, held
+      for (let n = 0; n < 22; n++) {
+        const k = newIn();
+        k.head = Math.random() * (IN_REACH + 0.4);
+        ins.push(k);
+      }
+      for (let n = 0; n < 9; n++) {
+        const k = newOut(n % P.outY.length, n !== 4);
+        k.head = Math.random() * (k.ok ? OUT_REACH * 0.6 : k.stop);
+        outs.push(k);
+      }
+      for (let n = 0; n < led.length; n++) led[n] = Math.random() < 0.12 ? 0.8 : 0.1;
       const paint = () => {
         resize();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, el.width, el.height);
-        drawCard(b, IN.y - 1.1, 1);
-        drawAnswer(a, OUT.x + 0.45, 0, 1);
-        drawLeds();
+        draw();
       };
-      document.fonts.ready.then(paint);
-      return () => { ro.disconnect(); io.disconnect(); };
+      paint();
+      const ro2 = new ResizeObserver(paint);
+      ro2.observe(box);
+      return () => {
+        ro.disconnect();
+        ro2.disconnect();
+        io.disconnect();
+      };
     }
 
-    document.fonts.ready.then(() => (raf = requestAnimationFrame(frame)));
+    raf = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
@@ -318,7 +321,7 @@ export const VerifierBox = ({
     <div ref={wrap} className={cn("relative", className)} style={{ aspectRatio: `${geo.size[0]} / ${geo.size[1]}` }}>
       <img
         src="/verifier.webp"
-        alt="A dark violet box with a glass top over a grid of lights. Token cards slide into a slot on its front and answers slide out of its side."
+        alt="A dark violet box with a glass top over a grid of lights. Streams of light run into seven valves on its front, cross the lights, and leave through five valves on its side."
         width={geo.size[0]}
         height={geo.size[1]}
         className="absolute inset-0 size-full"

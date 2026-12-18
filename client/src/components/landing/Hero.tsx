@@ -32,7 +32,7 @@ const Counter = ({
   <div className={cn("flex items-start gap-4", className)}>
     <button
       onClick={onPause}
-      aria-label={paused ? "Play the box's animation" : "Pause the box's animation"}
+      aria-label={paused ? "Play the page's animation" : "Pause the page's animation"}
       className="flex size-9 shrink-0 items-center justify-center rounded-full border border-rule text-soft transition-colors hover:border-signal hover:text-ink"
     >
       {paused ? (
@@ -57,17 +57,16 @@ const Counter = ({
   </div>
 );
 
-export const Hero = ({ onTry }: { onTry: () => void }) => {
-  const [tally, setTally] = useState<Tally>({ ok: 0, refused: 0, last: null });
-  const [paused, setPaused] = useState(false);
+export const Hero = ({ onTry, paused, onPause }: { onTry: () => void; paused: boolean; onPause: () => void }) => {
+  const [tally, setTally] = useState<Tally>({ ok: 0, refused: 0 });
   // With reduced motion the box shows one still moment, so there is nothing to count or pause
   const [still] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  const pause = () => setPaused((p) => !p);
+  const pause = onPause;
   return (
   <section id="top" className="relative overflow-hidden border-b border-rule">
     {/* Desktop: three columns, a band across the middle, the module sitting over it */}
     <div className="hidden min-h-[max(760px,calc(100svh-88px))] grid-cols-[30%_1fr_16%] grid-rows-[1fr_160px_1fr] lg:grid">
-      <div className="border-r border-rule px-8 pt-[12vh]">
+      <div className="border-r border-rule px-8 pt-[7vh]">
         <Square className="mb-8" />
         <Intro />
       </div>
@@ -123,7 +122,7 @@ export const Hero = ({ onTry }: { onTry: () => void }) => {
       <VerifierBox
         onTally={setTally}
         paused={paused}
-        className="arrive pointer-events-none absolute left-[-9%] top-[21%] w-[68vw] "
+        className="arrive pointer-events-none absolute left-[-12.5%] top-[18%] w-[74vw]"
       />
     </div>
 
@@ -135,7 +134,7 @@ export const Hero = ({ onTry }: { onTry: () => void }) => {
         <Line delay={240}>tokens</Line>
       </h1>
       <VerifierBox onTally={setTally}
-        paused={paused} className="arrive relative left-1/2 -mb-[13vw] -mt-[5vw] w-[156vw] max-w-none -translate-x-[50.85%]" />
+        paused={paused} className="arrive relative left-1/2 -mb-[16vw] -mt-[5vw] w-[178vw] max-w-none -translate-x-[52.4%]" />
       <p className="wide text-right text-[clamp(2.9rem,14.5vw,6.5rem)] text-ink">
         <Line delay={330}>For AI</Line>
         <Line delay={420}>agents</Line>

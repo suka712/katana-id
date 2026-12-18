@@ -31,7 +31,6 @@ BODY_D = mat("body_d", (.008, .006, .014), metal=.5, rough=.5)
 BOARD = mat("board", (.006, .005, .01), rough=.55)
 LED = mat("led", (.05, .03, .1), rough=.3, emit=VIOLET, strength=.32)
 BEZEL = mat("bezel", (.2, .18, .26), metal=.9, rough=.28)
-SLOT = mat("slot", (.0, .0, .0), rough=.8, emit=VIOLET, strength=2.2)
 STRIP = mat("strip", (.0, .0, .0), rough=.4, emit=VIOLET, strength=6)
 INK = mat("ink", (.5, .46, .6), rough=.6)
 STEEL = mat("steel", (.5, .48, .56), metal=1, rough=.25)
@@ -101,24 +100,29 @@ for i in range(COLS):
         box("led", (.085, .085, .02), (x, y, TOP - POCKET + .03), LED, bevel=.015, seg=2)
 box("glass", (WL, WD, .03), (0, 0, TOP - .035), GLASS)
 
-# Slots: a card goes in through the front face (-y) and an answer comes out of the right face (+x)
-SLOT_Z = .78
-IN_X, OUT_Y = -.75, .25
-SLOT_W, SLOT_H = 1.5, .11
-cut(body, box("in", (SLOT_W, .5, SLOT_H), (IN_X, -D / 2, SLOT_Z), BODY))
-cut(body, box("out", (.5, SLOT_W, SLOT_H), (L / 2, OUT_Y, SLOT_Z), BODY))
-# Raised satin frames around the slots
-fin = box("in_frame", (SLOT_W + .2, .05, SLOT_H + .16), (IN_X, -D / 2 - .02, SLOT_Z), BEZEL, bevel=.02, seg=3)
-cut(fin, box("c", (SLOT_W, .3, SLOT_H), (IN_X, -D / 2, SLOT_Z), BODY))
-fout = box("out_frame", (.05, SLOT_W + .2, SLOT_H + .16), (L / 2 + .02, OUT_Y, SLOT_Z), BEZEL, bevel=.02, seg=3)
-cut(fout, box("c", (.3, SLOT_W, SLOT_H), (L / 2, OUT_Y, SLOT_Z), BODY))
-box("in_back", (SLOT_W, .02, SLOT_H), (IN_X, -D / 2 + .2, SLOT_Z), SLOT)
-box("out_back", (.02, SLOT_W, SLOT_H), (L / 2 - .2, OUT_Y, SLOT_Z), SLOT)
-# A thin lit line under each slot, and the labels
-box("in_strip", (SLOT_W * .5, .012, .014), (IN_X, -D / 2 - .004, SLOT_Z - .2), STRIP)
-box("out_strip", (.012, SLOT_W * .5, .014), (L / 2 + .004, OUT_Y, SLOT_Z - .2), STRIP)
-text("TOKEN IN", .13, (IN_X, -D / 2 - .006, SLOT_Z + .25), (math.pi / 2, 0, 0), INK)
-text("ANSWER OUT", .13, (L / 2 + .006, OUT_Y, SLOT_Z + .25), (math.pi / 2, 0, math.pi / 2), INK)
+# Valves: seven intakes across the front face (-y), five outlets on the right face (+x).
+# Each is a flange on the face, a pipe stub, and a lit mouth at its tip.
+PORT_Z = .82
+STUB, R_PIPE, R_FLANGE, R_MOUTH = .34, .1, .16, .066
+IN_XS = [round(-1.95 + i * .6, 3) for i in range(7)]
+OUT_YS = [round(-1.2 + i * .6, 3) for i in range(5)]
+MOUTH = mat("mouth", (0, 0, 0), rough=.6, emit=VIOLET, strength=3)
+RING = mat("ring", (.02, .015, .03), metal=.6, rough=.4)
+for x in IN_XS:
+    cyl("flange", R_FLANGE, .05, (x, -D / 2 - .02, PORT_Z), BEZEL, rot=(math.pi / 2, 0, 0))
+    cyl("pipe", R_PIPE, STUB, (x, -D / 2 - STUB / 2, PORT_Z), BEZEL, rot=(math.pi / 2, 0, 0))
+    cyl("ring", R_MOUTH + .018, .02, (x, -D / 2 - STUB - .005, PORT_Z), RING, rot=(math.pi / 2, 0, 0))
+    cyl("mouth", R_MOUTH, .02, (x, -D / 2 - STUB - .012, PORT_Z), MOUTH, rot=(math.pi / 2, 0, 0))
+for y in OUT_YS:
+    cyl("flange", R_FLANGE, .05, (L / 2 + .02, y, PORT_Z), BEZEL, rot=(0, math.pi / 2, 0))
+    cyl("pipe", R_PIPE, STUB, (L / 2 + STUB / 2, y, PORT_Z), BEZEL, rot=(0, math.pi / 2, 0))
+    cyl("ring", R_MOUTH + .018, .02, (L / 2 + STUB + .005, y, PORT_Z), RING, rot=(0, math.pi / 2, 0))
+    cyl("mouth", R_MOUTH, .02, (L / 2 + STUB + .012, y, PORT_Z), MOUTH, rot=(0, math.pi / 2, 0))
+# A lit line under each row of valves, and the labels
+box("in_strip", (3.6, .012, .014), (sum(IN_XS) / 7, -D / 2 - .004, PORT_Z - .32), STRIP)
+box("out_strip", (.012, 2.4, .014), (L / 2 + .004, 0, PORT_Z - .32), STRIP)
+text("TOKENS IN", .13, (IN_XS[0] - .15, -D / 2 - .006, PORT_Z + .32), (math.pi / 2, 0, 0), INK, align="LEFT")
+text("ANSWERS OUT", .13, (L / 2 + .006, OUT_YS[0] - .15, PORT_Z + .32), (math.pi / 2, 0, math.pi / 2), INK, align="LEFT")
 text("KATANA  VERIFY", .16, (L / 2 - .25, -D / 2 - .006, .3), (math.pi / 2, 0, 0), INK, align="RIGHT")
 
 # A dark plinth and four feet, screws at the window's corners
@@ -127,7 +131,7 @@ body.location.z += .1
 for o in bpy.data.objects:
     if o.name not in ("body", "plinth") and o.type in ("MESH", "FONT"):
         o.location.z += .1
-TOP += .1; SLOT_Z += .1
+TOP += .1; PORT_Z += .1
 for sx in (-1, 1):
     for sy in (-1, 1):
         cyl("foot", .16, .06, (sx * (L / 2 - .45), sy * (D / 2 - .45), -.03), RUBBER)
@@ -138,7 +142,8 @@ cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam")); col.objects.link
 cam.data.type = "ORTHO"
 if VIEW == "hero":
     direction = Vector((1, -1.05, 1.18)).normalized()
-    reach = [Vector((IN_X, -D / 2 - 4.2, SLOT_Z)), Vector((L / 2 + 3.4, OUT_Y, SLOT_Z)), Vector((L / 2 + 2.6, OUT_Y, SLOT_Z - 1.6))]
+    reach = [Vector((IN_XS[0], -D / 2 - 4.2, PORT_Z)), Vector((IN_XS[-1], -D / 2 - 4.2, PORT_Z)),
+             Vector((L / 2 + 3.2, OUT_YS[0], PORT_Z)), Vector((L / 2 + 3.2, OUT_YS[-1], PORT_Z))]
     margin = .35
 else:
     direction = Vector((.16, -1, .42)).normalized()
@@ -198,6 +203,6 @@ json.dump({
     "origin": px((0, 0, 0)),
     "box": {"L": L, "D": D, "top": TOP, "window": [WL, WD], "ledZ": round(TOP - POCKET + .04, 3)},
     "leds": {"cols": COLS, "rows": ROWS, "pitch": PITCH},
-    "slotIn": {"x": IN_X, "y": -D / 2, "z": SLOT_Z, "w": SLOT_W},
-    "slotOut": {"x": L / 2, "y": OUT_Y, "z": SLOT_Z, "w": SLOT_W},
+    "ports": {"z": round(PORT_Z, 3), "inY": round(-D / 2 - STUB - .02, 3), "inX": IN_XS,
+              "outX": round(L / 2 + STUB + .02, 3), "outY": OUT_YS, "mouth": R_MOUTH},
 }, open(out_json, "w"), indent=1)
