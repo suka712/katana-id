@@ -22,6 +22,7 @@ instances in one zone: one server, one load generator) are labelled `headline`.
 | Verify over HTTP | `katana-bench http` against `katana-verifier`: a fixed arrival rate (open loop), latency from when each request was due | 150k req/s at p99 under 2 ms |
 | Policy decision | `bench/policy`: the 21 rules in `bench/policy/rules.policy` for four tools, given to Katana's engine and, through `policy.ToRego`, to OPA; the same 10,000 generated inputs; each decision timed alone on one goroutine, then decisions a second with every core busy | p99 under 20 µs, 5x faster than OPA on the same rules |
 | Revocation reach | `katana-bench revoke`: 50 verifier processes follow the revocation bus, each with every test token already checked and cached; 1,000 token revocations go on the bus at a fixed rate; each verifier reports the moment it refuses a revoked token | p99 under 250 ms to 50 verifiers |
+| Audit ingest | `katana-bench audit`: 4 emitter processes send plausible audit events at a fixed rate (open loop) through `audit.Emitter`, into a NATS stream on disk in its own process; `katana-audit`'s ingester, in another, moves them into ClickHouse; then ClickHouse is asked how many it holds, once each | 500k events/s for 10 minutes, zero lost |
 
 The micro benchmarks live in `server/agenttoken/bench_test.go`. Each runs on
 every core (`b.RunParallel`), 10 times; the table shows the median. ns/op is
@@ -51,6 +52,13 @@ go build -o /tmp/kb/ ./cmd/katana-bench && /tmp/kb/katana-bench revoke -verifier
 # Policy decisions, Katana against OPA. A module of its own, so OPA stays out of the server's dependencies
 (cd ../bench/policy && go run . -duration 10s)
 
+# Audit ingest: a local ClickHouse, then 500k events/s for 10 minutes
+docker run -d --name katana-clickhouse -p 127.0.0.1:18123:8123 -e CLICKHOUSE_USER=katana \
+  -e CLICKHOUSE_PASSWORD=dev -e CLICKHOUSE_DB=katana_bench clickhouse/clickhouse-server:26.11
+/tmp/kb/katana-bench audit -clickhouse http://katana:dev@127.0.0.1:18123/katana_bench -rate 500000 -duration 10m
+# How fast the ingester drains a backlog on its own: send first, ingest after
+/tmp/kb/katana-bench audit -clickhouse ... -rate 500000 -duration 30s -ingest-after
+
 # Rebuild the table below
 go run ./cmd/katana-bench report
 ```
@@ -70,6 +78,19 @@ timed twice: given a Go map, which it converts on every call, and given input
 it converted ahead, its fastest path. The speed-up quoted is against the
 fastest. Each decision is timed alone, so its latency includes reading the
 clock twice, a few tens of nanoseconds: that weighs on Katana, not on OPA.
+
+### What the audit test counts
+
+Every event an emitter is handed has a name, its emitter's node and a
+sequence number, and every row in ClickHouse carries both. At the end the
+run counts rows and distinct names for its own nodes: **lost** is events
+sent but not stored, **duplicates** rows stored more than once, and the run
+exits 4 if either isn't zero. Lag is from `Emit` until ClickHouse stored the
+row (its `ingested` default), read with ClickHouse's t-digest quantiles; it
+includes the emitters' 100 ms flush, the ingester's 1 s batching, and the
+two clocks' difference (ClickHouse in Docker against the Mac). The emitters
+time every 64th `Emit` call. The backlog peak is the most the stream held
+waiting for ClickHouse: bounded means ingest kept up.
 
 ### What the revocation test times
 

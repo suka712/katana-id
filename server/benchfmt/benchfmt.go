@@ -21,7 +21,7 @@ import (
 // Result is one run, as stored in bench/results. Fields are only ever added.
 type Result struct {
 	Schema int       `json:"schema"`
-	Kind   string    `json:"kind"` // "micro", "http-verify", "revocation" or "policy"
+	Kind   string    `json:"kind"` // "micro", "http-verify", "revocation", "policy" or "audit"
 	Date   time.Time `json:"date"`
 	// Label is "dev-only" unless the run was on the reference machines.
 	Label   string  `json:"label"`
@@ -35,6 +35,7 @@ type Result struct {
 	HTTP       *HTTPStats       `json:"http,omitempty"`
 	Revocation *RevocationStats `json:"revocation,omitempty"`
 	Policy     *PolicyStats     `json:"policy,omitempty"`
+	Audit      *AuditStats      `json:"audit,omitempty"`
 }
 
 type Machine struct {
@@ -212,6 +213,46 @@ type RevocationStats struct {
 	PerVerifierHistogram string `json:"per_verifier_histogram"`
 	FleetHistogram       string `json:"fleet_histogram"`
 	Note                 string `json:"note,omitempty"`
+}
+
+// AuditStats is one run of audit events from emitters, through the stream,
+// into ClickHouse.
+type AuditStats struct {
+	Rate       int    `json:"rate"` // events per second asked for, open loop
+	Duration   string `json:"duration"`
+	Emitters   int    `json:"emitters"`   // emitter processes, sharing the rate
+	ClickHouse string `json:"clickhouse"` // server version, and where it ran
+	Bus        string `json:"bus"`
+	// IngestAfter: the ingester started only once sending was done, so the
+	// run measures how fast it drains a backlog (Unique over DrainSeconds),
+	// and the lag is mostly waiting.
+	IngestAfter bool `json:"ingest_after,omitempty"`
+	// Counts. Lost is Sent minus Unique: every event handed to an emitter
+	// should be stored exactly once.
+	Sent       uint64 `json:"sent"`       // events handed to Emit
+	Dropped    uint64 `json:"dropped"`    // dropped by emitters, queue full
+	Stored     uint64 `json:"stored"`     // rows in ClickHouse
+	Unique     uint64 `json:"unique"`     // distinct (node, seq) among them
+	Lost       uint64 `json:"lost"`       // sent but not stored
+	Duplicates uint64 `json:"duplicates"` // stored more than once
+	// SendSeconds is how long the emitters took to hand over every event
+	// (Duration if they kept up); DrainSeconds how long after that until
+	// ClickHouse had them all.
+	SendSeconds  float64 `json:"send_seconds"`
+	DrainSeconds float64 `json:"drain_seconds"`
+	// SentPerSecond is Sent over SendSeconds; StoredPerSecond is Unique over
+	// the time from the first event sent until the last one stored.
+	SentPerSecond   float64 `json:"sent_per_second"`
+	StoredPerSecond float64 `json:"stored_per_second"`
+	// BacklogPeakBytes is the most the stream held waiting for ClickHouse.
+	BacklogPeakBytes uint64 `json:"backlog_peak_bytes"`
+	// LagUS: from Emit until the row was in ClickHouse, per event (ClickHouse
+	// t-digest quantiles; its clock against the emitters').
+	LagUS LatencySummary `json:"lag_us"`
+	// EmitNS: the cost of one Emit call, every 64th timed.
+	EmitNS        LatencySummary `json:"emit_ns"`
+	EmitHistogram string         `json:"emit_histogram"`
+	Note          string         `json:"note,omitempty"`
 }
 
 // PolicyStats compares policy engines on the same rules and inputs.

@@ -4,6 +4,7 @@
 //	katana-bench http    -keys DIR -url URL ...    open-loop load against an HTTP verify endpoint
 //	katana-bench micro   ...                       run the Go micro benchmarks and record them
 //	katana-bench revoke  -verifiers 50 ...         time a revocation's reach to a fleet of verifiers
+//	katana-bench audit   -clickhouse URL ...       audit events through NATS into ClickHouse: rate, loss, lag
 //	katana-bench report                            rebuild the results table in bench/README.md
 //	katana-bench compare OLD NEW                   exit 3 if NEW is over -threshold % slower (CI)
 //
@@ -26,8 +27,13 @@ func main() {
 		"report":  reportCmd,
 		"compare": compareCmd,
 		"revoke":  revokeCmd,
+		"audit":   auditCmd,
 		// one verifier of revoke's fleet, started by revoke itself
 		"fleet-member": fleetMemberCmd,
+		// audit's own processes, started by audit itself
+		"audit-emit":   auditEmitCmd,
+		"audit-nats":   auditNATSCmd,
+		"audit-ingest": auditIngestCmd,
 	}
 	run, ok := cmds[os.Args[1]]
 	if !ok {
@@ -43,7 +49,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: katana-bench keys|http|micro|revoke|report|compare [flags]   (see bench/README.md)")
+	fmt.Fprintln(os.Stderr, "usage: katana-bench keys|http|micro|revoke|audit|report|compare [flags]   (see bench/README.md)")
 	os.Exit(2)
 }
 

@@ -11,12 +11,20 @@ default:
 server:
   stage: check
   image: golang:1.27
-  services: ["postgres:17"]
+  services:
+    - postgres:17
+    - name: clickhouse/clickhouse-server:26.11
+      alias: clickhouse
   variables:
     GOPATH: $CI_PROJECT_DIR/.go
     POSTGRES_DB: test
     POSTGRES_HOST_AUTH_METHOD: trust
     TEST_DB_URL: postgres://postgres@postgres:5432/test?sslmode=disable
+    # A throwaway ClickHouse for the audit pipeline's tests.
+    CLICKHOUSE_DB: katana_test
+    CLICKHOUSE_USER: katana
+    CLICKHOUSE_PASSWORD: ci-only
+    TEST_CLICKHOUSE_URL: http://katana:ci-only@clickhouse:8123/katana_test
   cache:
     key: go-$CI_COMMIT_REF_SLUG
     paths: [.go/pkg/mod]
@@ -26,6 +34,7 @@ server:
     - cd server
     - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
     - go vet ./...
+    - for i in $(seq 60); do curl -sf http://clickhouse:8123/ping >/dev/null && break; sleep 1; done
     - go test ./...
     - go build ./...
 

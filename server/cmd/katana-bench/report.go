@@ -114,6 +114,19 @@ func reportCmd(args []string) error {
 			l := rv.PerVerifierUS
 			row(fmt.Sprintf("Revocation reach: %s revocations at %d/s to %d verifiers (per verifier)", human(float64(rv.Revocations)), rv.Rate, rv.Verifiers),
 				result, fmt.Sprintf("%s / **%s** / %s", ms(l.P50), ms(l.P99), ms(l.P999)))
+		case r.Audit != nil && r.Audit.IngestAfter:
+			a := r.Audit
+			row(fmt.Sprintf("Audit ingest alone: a backlog of %s events on NATS, drained into ClickHouse", human(float64(a.Sent))),
+				fmt.Sprintf("**%s events/s**, %d lost, %d duplicated", human(float64(a.Unique)/a.DrainSeconds), a.Lost, a.Duplicates), "–")
+		case r.Audit != nil:
+			a := r.Audit
+			result := fmt.Sprintf("**%s of %s stored**, %d lost, %d duplicated; %s stored/s", human(float64(a.Unique)), human(float64(a.Sent)), a.Lost, a.Duplicates, human(a.StoredPerSecond))
+			if a.SentPerSecond < 0.97*float64(a.Rate) {
+				result += fmt.Sprintf("; the emitters managed only %s/s", human(a.SentPerSecond))
+			}
+			l := a.LagUS
+			row(fmt.Sprintf("Audit ingest: %s events/s for %s from %d emitters, through NATS on disk into ClickHouse (lag from Emit to stored)", human(float64(a.Rate)), a.Duration, a.Emitters),
+				result, fmt.Sprintf("%s / **%s** / %s", ms(l.P50), ms(l.P99), ms(l.P999)))
 		case r.HTTP != nil:
 			h := r.HTTP
 			l := h.LatencyUS
