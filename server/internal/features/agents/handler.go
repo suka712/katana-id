@@ -47,6 +47,9 @@ type Handler struct {
 
 // Bus carries revocations to every verifier: a revbus.Publisher.
 type Bus interface {
+	// Publish sends one and waits until the bus has stored it.
+	Publish(context.Context, agenttoken.Revocation) error
+	// Send publishes one in the background, retrying until the bus has it.
 	Send(agenttoken.Revocation) bool
 }
 
