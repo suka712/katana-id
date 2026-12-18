@@ -13,6 +13,7 @@ const (
 	AllowedOrigins = "ALLOWED_ORIGINS"
 	TrustedProxies = "TRUSTED_PROXIES"
 	IssuerURL      = "ISSUER_URL"
+	NatsURL        = "NATS_URL"
 )
 
 type Env struct {
@@ -24,6 +25,10 @@ type Env struct {
 	TrustedProxies int
 	// IssuerURL is optional: the iss claim in agent tokens. Default https://api.katanaid.com.
 	IssuerURL string
+	// NatsURL is optional: the NATS cluster that carries revocations between
+	// Katana nodes and verifiers. Empty: a NATS server inside this process,
+	// enough for one node.
+	NatsURL string
 }
 
 func LoadEnv() *Env {
@@ -61,5 +66,6 @@ func LoadEnv() *Env {
 		AllowedOrigins: os.Getenv(AllowedOrigins),
 		TrustedProxies: proxies,
 		IssuerURL:      issuer,
+		NatsURL:        os.Getenv(NatsURL),
 	}
 }

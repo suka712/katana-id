@@ -14,6 +14,9 @@ type Claims struct {
 	IssuedAt  int64  `json:"iat"`
 	ExpiresAt int64  `json:"exp"`
 	ID        string `json:"jti"`
+	// GrantID is the grant the token came from, so revoking the grant can
+	// refuse its tokens. Empty for tokens made without one.
+	GrantID string `json:"grant_id,omitempty"`
 }
 
 // Actor is the party acting for the subject: the agent.

@@ -13,10 +13,9 @@ curl -b session=... -X POST https://api.katanaid.com/v1/grants \
 # 201 {"id":"...","secret":"ktg_...", ...}   the secret is shown once
 ```
 
-`GET /v1/grants` lists active grants, `DELETE /v1/grants/{id}` revokes one (no
-new tokens; issued ones live out their five minutes), and
-`POST /v1/agent-tokens/revoke` refuses every token the user has right away.
-Up to 20 active grants per user, each 1 to 90 days.
+`GET /v1/grants` lists active grants and `DELETE /v1/grants/{id}` revokes one:
+no new tokens, and the ones it already gave out stop working (section 4). Up to
+20 active grants per user, each 1 to 90 days.
 
 ## 2. The agent trades the grant for a token (RFC 8693)
 
@@ -56,5 +55,43 @@ Or run `katana-verifier` next to the tool, which does the same with its own
 cache. The keys are at `/.well-known/jwks.json`; they rotate daily, and the
 next key is published a day before it signs anything.
 
-Revocations reach the server's own verifier at once. Pushing them to every
-verifier is milestone 2.
+## 4. Revoking
+
+Four ways, from narrowest to widest:
+
+| What | Who | Call |
+|---|---|---|
+| One token | whoever holds it, such as an agent whose task is done | `POST /v1/revoke` with `token=eyJ...` (RFC 7009) |
+| One grant: no new tokens, and its live ones stop | the user | `DELETE /v1/grants/{id}` |
+| One agent's tokens | the user | `POST /v1/agent-tokens/revoke` with `{"agent_id":"scheduler-7"}` |
+| Every token the user has | the user | `POST /v1/agent-tokens/revoke` with no body |
+
+`/v1/revoke` answers 200 whether or not the token was valid, as RFC 7009 asks,
+so it tells a stranger nothing. Agent and user revocations are cutoffs in whole
+seconds: tokens issued at or before that second are refused, later ones work.
+
+Each revocation is recorded in the database, takes effect in Katana's own
+verifier at once, and goes out on the revocation bus (NATS JetStream) to every
+verifier that follows it. A verifier reads every revocation that still matters
+before it takes requests, then applies each new one as it arrives:
+
+```sh
+katana-verifier -issuer https://api.katanaid.com -jwks https://api.katanaid.com/.well-known/jwks.json \
+  -audience calendar -nats nats://bus.internal:4222 -max-stale 30s
+```
+
+```go
+nc, _ := nats.Connect("nats://bus.internal:4222")
+follower, _ := revbus.Follow(ctx, nc, v, nil) // package server/revbus
+<-follower.Ready()                            // every revocation that still matters is applied
+```
+
+With `-max-stale 30s`, katana-verifier refuses every token (503,
+`revocations_stale`) once it has lost the bus for 30 seconds, rather than accept
+tokens that may have been revoked meanwhile. Without it, it keeps checking with
+what it has. `bench/README.md` has how fast revocations reach a fleet.
+
+A Katana server with no `NATS_URL` runs the bus inside its own process, which is
+enough for one node; several nodes share a NATS cluster. The public API at
+api.katanaid.com is one node, so for now only its own `/v1/verify` hears its
+revocations. A feed over HTTPS for verifiers outside it comes next.

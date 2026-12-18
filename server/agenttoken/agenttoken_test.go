@@ -509,3 +509,116 @@ func TestVerifyHandler(t *testing.T) {
 		}
 	}
 }
+
+func (f *fixture) issueFor(t testing.TB, user, agent, grant string) (string, Claims) {
+	t.Helper()
+	tok, c, err := f.iss.Issue(Request{UserID: user, AgentID: agent, Audience: "calendar", Scopes: []string{"events:create"}, TaskID: "task-1", GrantID: grant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok, c
+}
+
+func TestApplyKinds(t *testing.T) {
+	type tok struct{ user, agent, grant string }
+	all := []tok{{"alice", "scheduler-7", "g1"}, {"alice", "scheduler-7", "g2"}, {"alice", "mailer-2", "g3"}, {"bob", "scheduler-7", "g4"}}
+	for _, tc := range []struct {
+		r       Revocation
+		refused []bool // per token in all
+	}{
+		{Revocation{Kind: RevokeGrant, Grant: "g1"}, []bool{true, false, false, false}},
+		{Revocation{Kind: RevokeAgent, User: "alice", Agent: "scheduler-7"}, []bool{true, true, false, false}},
+		{Revocation{Kind: RevokeUser, User: "alice"}, []bool{true, true, true, false}},
+	} {
+		for _, size := range []int{0, -1} {
+			f := setup(t, size)
+			toks := make([]string, len(all))
+			for i, a := range all {
+				toks[i], _ = f.issueFor(t, a.user, a.agent, a.grant)
+				f.v.Verify(toks[i], "calendar") // cached, where there is a cache
+			}
+			tc.r.At = f.clk.Now().Unix()
+			if err := f.v.Apply(tc.r); err != nil {
+				t.Fatal(err)
+			}
+			for i, tk := range toks {
+				_, err := f.v.Verify(tk, "calendar")
+				if got := errors.Is(err, ErrRevoked); got != tc.refused[i] {
+					t.Errorf("%s revocation, cache %d: token %v refused=%v, want %v (%v)", tc.r.Kind, size, all[i], got, tc.refused[i], err)
+				}
+			}
+			// The cutoff leaves later tokens alone.
+			f.clk.Add(time.Second)
+			fresh, _ := f.issueFor(t, "alice", "scheduler-7", "g1")
+			if _, err := f.v.Verify(fresh, "calendar"); err != nil {
+				t.Errorf("%s revocation refused a token issued after it: %v", tc.r.Kind, err)
+			}
+		}
+	}
+}
+
+func TestApplyRejectsBadRevocations(t *testing.T) {
+	f := setup(t, 0)
+	now := f.clk.Now().Unix()
+	for _, r := range []Revocation{
+		{Kind: "everything", At: now},
+		{Kind: RevokeToken, At: now},
+		{Kind: RevokeToken, JTI: "x"},
+		{Kind: RevokeGrant, At: now},
+		{Kind: RevokeAgent, User: "alice", At: now},
+		{Kind: RevokeUser, At: now},
+	} {
+		if err := f.v.Apply(r); err == nil {
+			t.Errorf("%+v applied", r)
+		}
+	}
+	tok, _ := f.issue(t, "alice")
+	if _, err := f.v.Verify(tok, "calendar"); err != nil {
+		t.Fatalf("a refused revocation still revoked something: %v", err)
+	}
+}
+
+func TestSweepForgetsCutoffs(t *testing.T) {
+	f := setup(t, 0)
+	tok, _ := f.issueFor(t, "alice", "scheduler-7", "g1")
+	now := f.clk.Now().Unix()
+	f.v.Apply(Revocation{Kind: RevokeGrant, Grant: "g1", At: now})
+	f.v.Apply(Revocation{Kind: RevokeAgent, User: "alice", Agent: "scheduler-7", At: now})
+	f.v.Apply(Revocation{Kind: RevokeUser, User: "alice", At: now})
+	f.clk.Add(4 * time.Minute)
+	f.v.Sweep()
+	_, err := f.v.Verify(tok, "calendar")
+	wantErr(t, err, ErrRevoked)
+	f.clk.Add(2 * time.Minute) // every token from before the cutoffs has expired
+	f.v.Sweep()
+	if n := len(f.v.rev.grants) + len(f.v.rev.agents) + len(f.v.rev.users); n != 0 {
+		t.Fatalf("%d spent cutoffs kept", n)
+	}
+}
+
+func TestAuthenticSkipsAudienceAndRevocation(t *testing.T) {
+	f := setup(t, 0)
+	tok, c := f.issue(t, "alice")
+	f.v.Revoke(c.ID, time.Unix(c.ExpiresAt, 0))
+	if got, err := f.v.Authentic(tok); err != nil || got.ID != c.ID {
+		t.Fatalf("Authentic: %v %v", got, err)
+	}
+	_, err := f.v.Authentic(tok[:len(tok)-4] + "AAAA")
+	wantErr(t, err, ErrSignature)
+	f.clk.Add(6 * time.Minute)
+	_, err = f.v.Authentic(tok)
+	wantErr(t, err, ErrExpired)
+}
+
+func TestGrantIDInToken(t *testing.T) {
+	f := setup(t, 0)
+	tok, _ := f.issueFor(t, "alice", "scheduler-7", "g1")
+	c, err := f.v.Verify(tok, "calendar")
+	if err != nil || c.GrantID != "g1" {
+		t.Fatalf("grant id: %q %v", c.GrantID, err)
+	}
+	plain, _ := f.issue(t, "alice")
+	if raw, _ := b64.DecodeString(strings.Split(plain, ".")[1]); strings.Contains(string(raw), "grant_id") {
+		t.Fatalf("a token without a grant carries grant_id: %s", raw)
+	}
+}

@@ -162,6 +162,33 @@ func (q *Queries) CreateProvider(ctx context.Context, arg CreateProviderParams) 
 	return i, err
 }
 
+const createRevocation = `-- name: CreateRevocation :one
+INSERT INTO agent_revocations (user_id, kind, target, cutoff)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (target) WHERE kind = 'token' DO NOTHING
+RETURNING id
+`
+
+type CreateRevocationParams struct {
+	UserID pgtype.UUID
+	Kind   string
+	Target string
+	Cutoff pgtype.Timestamptz
+}
+
+// Returns no row when the token was already revoked.
+func (q *Queries) CreateRevocation(ctx context.Context, arg CreateRevocationParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, createRevocation,
+		arg.UserID,
+		arg.Kind,
+		arg.Target,
+		arg.Cutoff,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const createSession = `-- name: CreateSession :one
 INSERT INTO sessions (email, expires_at)
 VALUES ($1, $2)
@@ -408,6 +435,46 @@ func (q *Queries) LockUserByEmail(ctx context.Context, email string) (pgtype.UUI
 	return id, err
 }
 
+const recentRevocations = `-- name: RecentRevocations :many
+SELECT id, user_id, kind, target, cutoff FROM agent_revocations
+WHERE created_at > $1
+ORDER BY created_at
+`
+
+type RecentRevocationsRow struct {
+	ID     pgtype.UUID
+	UserID pgtype.UUID
+	Kind   string
+	Target string
+	Cutoff pgtype.Timestamptz
+}
+
+func (q *Queries) RecentRevocations(ctx context.Context, createdAt pgtype.Timestamptz) ([]RecentRevocationsRow, error) {
+	rows, err := q.db.Query(ctx, recentRevocations, createdAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RecentRevocationsRow
+	for rows.Next() {
+		var i RecentRevocationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Kind,
+			&i.Target,
+			&i.Cutoff,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const revokeAPIKey = `-- name: RevokeAPIKey :execrows
 UPDATE api_keys k SET revoked_at = NOW()
 FROM users u
@@ -427,10 +494,11 @@ func (q *Queries) RevokeAPIKey(ctx context.Context, arg RevokeAPIKeyParams) (int
 	return result.RowsAffected(), nil
 }
 
-const revokeGrant = `-- name: RevokeGrant :execrows
+const revokeGrant = `-- name: RevokeGrant :one
 UPDATE agent_grants g SET revoked_at = NOW()
 FROM users u
 WHERE g.id = $1 AND u.id = g.user_id AND u.email = $2 AND g.revoked_at IS NULL
+RETURNING g.user_id
 `
 
 type RevokeGrantParams struct {
@@ -438,12 +506,11 @@ type RevokeGrantParams struct {
 	Email string
 }
 
-func (q *Queries) RevokeGrant(ctx context.Context, arg RevokeGrantParams) (int64, error) {
-	result, err := q.db.Exec(ctx, revokeGrant, arg.ID, arg.Email)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) RevokeGrant(ctx context.Context, arg RevokeGrantParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, revokeGrant, arg.ID, arg.Email)
+	var user_id pgtype.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
 }
 
 const touchAPIKey = `-- name: TouchAPIKey :exec

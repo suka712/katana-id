@@ -20,6 +20,7 @@ instances in one zone: one server, one load generator) are labelled `headline`.
 | Cold token checks | `BenchmarkVerifyCold`: the same with the cache off, so every check verifies the Ed25519 signature | 100k/s on 8 vCPU |
 | Token signing | `BenchmarkIssue`: the issuer's signing step, all cores | (issuance target, 20k/s at p99 under 10 ms, is measured over HTTP later) |
 | Verify over HTTP | `katana-bench http` against `katana-verifier`: a fixed arrival rate (open loop), latency from when each request was due | 150k req/s at p99 under 2 ms |
+| Revocation reach | `katana-bench revoke`: 50 verifier processes follow the revocation bus, each with every test token already checked and cached; 1,000 token revocations go on the bus at a fixed rate; each verifier reports the moment it refuses a revoked token | p99 under 250 ms to 50 verifiers |
 
 The micro benchmarks live in `server/agenttoken/bench_test.go`. Each runs on
 every core (`b.RunParallel`), 10 times; the table shows the median. ns/op is
@@ -43,6 +44,9 @@ go run ./cmd/katana-bench keys -dir /tmp/kb
 go run ./cmd/katana-verifier -issuer https://bench.katana.local -jwks /tmp/kb/jwks.json -audience bench &
 go run ./cmd/katana-bench http -keys /tmp/kb -rate 20000 -duration 60s
 
+# Revocation reach: NATS inside katana-bench, 50 verifier processes, 1,000 revocations at 100/s
+go build -o /tmp/kb/ ./cmd/katana-bench && /tmp/kb/katana-bench revoke -verifiers 50 -revocations 1000 -rate 100
+
 # Rebuild the table below
 go run ./cmd/katana-bench report
 ```
@@ -51,6 +55,17 @@ Build the binaries (`go build -o /tmp/kb/ ./cmd/...`) for real runs: `go run`
 works but adds its own compile step to the clock. On one machine the load
 generator and the verifier compete for the same cores, which is one more reason
 Mac runs are `dev-only`. Pass `-note` to record anything unusual about a run.
+
+### What the revocation test times
+
+From the moment a revocation was due to go on the bus (Katana publishes it
+right after writing it to the database) until a verifier's next check of the
+token says `revoked`. It doesn't include the HTTP call that asked for the
+revocation or the database write before it. Sends are open loop, like the HTTP
+test: each revocation's clock starts when it was due, so a slow publish can't
+hide. Each of the 1,000 x 50 pairs is one sample ("per verifier"); "all 50 by"
+is the slowest verifier per revocation. The fleet, the bus and the sender share
+one machine, so they share one clock; it also means they share its cores.
 
 ## CI
 

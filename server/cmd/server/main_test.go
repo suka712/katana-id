@@ -32,7 +32,10 @@ type server struct {
 }
 
 // newServer builds the real router. It needs a disposable Postgres in TEST_DB_URL; CI sets it.
-func newServer(t *testing.T) *server {
+func newServer(t *testing.T) *server { return newServerOnBus(t, "") }
+
+// newServerOnBus is newServer with its revocation bus at natsURL ("" for its own, in-process).
+func newServerOnBus(t *testing.T, natsURL string) *server {
 	dbURL := os.Getenv("TEST_DB_URL")
 	if dbURL == "" {
 		t.Skip("TEST_DB_URL is not set")
@@ -47,7 +50,12 @@ func newServer(t *testing.T) *server {
 	}
 	auth := authpkg.NewHandler(queries, resend.NewClient("re_test"))
 	env := &config.Env{IssuerURL: issuerURL}
-	return &server{t, newRouter(env, auth, apikeys.NewHandler(pool, auth.SessionEmail), newAgentAuth(pool, auth.SessionEmail, issuerURL)), queries}
+	agentAuth, err := newAgentAuth(context.Background(), pool, auth.SessionEmail, issuerURL, natsURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(agentAuth.close)
+	return &server{t, newRouter(env, auth, apikeys.NewHandler(pool, auth.SessionEmail), agentAuth), queries}
 }
 
 // signIn makes a user and a session for them, and returns the session cookie.

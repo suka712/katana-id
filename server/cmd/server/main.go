@@ -45,7 +45,11 @@ func main() {
 	email := resend.NewClient(env.ResendAPIKey)
 	auth := auth.NewHandler(queries, email)
 	keys := apikeys.NewHandler(pool, auth.SessionEmail)
-	agentAuth := newAgentAuth(pool, auth.SessionEmail, env.IssuerURL)
+	agentAuth, err := newAgentAuth(ctx, pool, auth.SessionEmail, env.IssuerURL, env.NatsURL)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer agentAuth.close()
 
 	r := newRouter(env, auth, keys, agentAuth)
 
@@ -78,6 +82,7 @@ func newRouter(env *config.Env, auth *auth.Handler, keys *apikeys.Handler, agent
 		routes(r, auth, keys, agentAuth.Handler, env, perIP)
 	})
 	r.With(perIP(600)).Method(http.MethodPost, "/v1/token", agentAuth.Exchange())
+	r.With(perIP(600)).Post("/v1/revoke", agentAuth.RevokeToken)
 	return r
 }
 

@@ -162,7 +162,7 @@ func ExchangeHandler(iss *Issuer, grants GrantStore) http.Handler {
 			}
 		}
 
-		tok, c, err := iss.Issue(Request{UserID: grant.UserID, AgentID: grant.AgentID, Audience: aud, Scopes: scopes, TaskID: task})
+		tok, c, err := iss.Issue(Request{UserID: grant.UserID, AgentID: grant.AgentID, Audience: aud, Scopes: scopes, TaskID: task, GrantID: grant.ID})
 		if err != nil {
 			log.Printf("token exchange: issue: %v", err)
 			oauthError(w, http.StatusInternalServerError, "server_error", "try again")

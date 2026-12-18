@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"hash/maphash"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -65,8 +63,7 @@ func NewVerifier(cfg Config) *Verifier {
 	case cfg.CacheSize > 0:
 		v.cache = newCache(cfg.CacheSize)
 	}
-	v.rev.tokens = map[string]int64{}
-	v.rev.users = map[string]int64{}
+	v.rev.init()
 	return v
 }
 
@@ -127,6 +124,11 @@ func (v *Verifier) finish(c *Claims, audience string) (Claims, error) {
 	return *c, nil
 }
 
+// Authentic checks a token's signature, issuer and times, but not its
+// audience or whether it was revoked. It is for revoking a token, which
+// anyone holding it may do (RFC 7009).
+func (v *Verifier) Authentic(token string) (Claims, error) { return v.check(token, v.now().Unix()) }
+
 // check does the full work: parse, signature, issuer, times.
 func (v *Verifier) check(token string, now int64) (Claims, error) {
 	if len(token) > MaxTokenLen {
@@ -174,43 +176,10 @@ func (v *Verifier) check(token string, now int64) (Claims, error) {
 	return c, nil
 }
 
-// Revoke refuses one token from now on. exp is its expiry, after which there
-// is nothing left to remember.
-func (v *Verifier) Revoke(jti string, exp time.Time) {
-	v.rev.mu.Lock()
-	v.rev.tokens[jti] = exp.Unix() + v.leeway
-	v.rev.mu.Unlock()
-	v.rev.epoch.Add(1) // after the write: see Verify
-}
-
-// RevokeUser refuses every token for user issued at or before t. iat has
-// one-second resolution, so a token issued in the same second as t is refused too.
-func (v *Verifier) RevokeUser(user string, t time.Time) {
-	v.rev.mu.Lock()
-	if old, ok := v.rev.users[user]; !ok || t.Unix() > old {
-		v.rev.users[user] = t.Unix()
-	}
-	v.rev.mu.Unlock()
-	v.rev.epoch.Add(1)
-}
-
 // Sweep forgets expired tokens and revocations. Run it every minute or so.
 func (v *Verifier) Sweep() {
 	now := v.now().Unix()
-	v.rev.mu.Lock()
-	for jti, until := range v.rev.tokens {
-		if now >= until {
-			delete(v.rev.tokens, jti)
-		}
-	}
-	// A user's cutoff matters while tokens from before it can still be alive.
-	maxLife := int64(DefaultTTL/time.Second) + v.leeway
-	for u, t := range v.rev.users {
-		if now >= t+maxLife {
-			delete(v.rev.users, u)
-		}
-	}
-	v.rev.mu.Unlock()
+	v.rev.sweep(now, int64(DefaultTTL/time.Second)+v.leeway)
 	if v.cache != nil {
 		v.cache.sweep(now - v.leeway)
 	}
@@ -228,21 +197,4 @@ func (v *Verifier) SweepEvery(every time.Duration, stop <-chan struct{}) {
 			v.Sweep()
 		}
 	}
-}
-
-type revocations struct {
-	epoch  atomic.Uint64 // bumped on every revocation
-	mu     sync.RWMutex
-	tokens map[string]int64 // jti → when it can be forgotten
-	users  map[string]int64 // user → tokens issued at or before this are refused
-}
-
-func (r *revocations) revoked(c *Claims) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if _, ok := r.tokens[c.ID]; ok {
-		return true
-	}
-	t, ok := r.users[c.Subject]
-	return ok && c.IssuedAt <= t
 }

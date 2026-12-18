@@ -15,7 +15,7 @@ import (
 // Result is one run, as stored in bench/results. Fields are only ever added.
 type Result struct {
 	Schema int       `json:"schema"`
-	Kind   string    `json:"kind"` // "micro" or "http-verify"
+	Kind   string    `json:"kind"` // "micro", "http-verify" or "revocation"
 	Date   time.Time `json:"date"`
 	// Label is "dev-only" unless the run was on the reference machines.
 	Label   string  `json:"label"`
@@ -25,8 +25,9 @@ type Result struct {
 	Go      string  `json:"go"`
 	Command string  `json:"command"`
 
-	Micro []Micro    `json:"micro,omitempty"`
-	HTTP  *HTTPStats `json:"http,omitempty"`
+	Micro      []Micro          `json:"micro,omitempty"`
+	HTTP       *HTTPStats       `json:"http,omitempty"`
+	Revocation *RevocationStats `json:"revocation,omitempty"`
 }
 
 type Machine struct {
