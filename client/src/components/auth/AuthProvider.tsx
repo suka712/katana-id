@@ -8,7 +8,8 @@ const meQueryKey = ["auth", "me"] as const;
 const fetchMe = async (): Promise<User | null> => {
   try {
     const res = await axiosInstance.get<User>("/auth/me");
-    return res.data;
+    // Without an API behind it, the site answers with its own HTML: that isn't a user.
+    return typeof res.data?.email === "string" ? res.data : null;
   } catch {
     return null;
   }
