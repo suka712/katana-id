@@ -12,6 +12,7 @@ const (
 	ResendAPIKey   = "RESEND_API_KEY"
 	AllowedOrigins = "ALLOWED_ORIGINS"
 	TrustedProxies = "TRUSTED_PROXIES"
+	IssuerURL      = "ISSUER_URL"
 )
 
 type Env struct {
@@ -21,6 +22,8 @@ type Env struct {
 	AllowedOrigins string
 	// TrustedProxies is optional: how many proxies in front of the server add to X-Forwarded-For.
 	TrustedProxies int
+	// IssuerURL is optional: the iss claim in agent tokens. Default https://api.katanaid.com.
+	IssuerURL string
 }
 
 func LoadEnv() *Env {
@@ -46,11 +49,17 @@ func LoadEnv() *Env {
 		proxies = n
 	}
 
+	issuer := os.Getenv(IssuerURL)
+	if issuer == "" {
+		issuer = "https://api.katanaid.com"
+	}
+
 	return &Env{
 		DatabaseURL:    os.Getenv(DatabaseURL),
 		Port:           os.Getenv(Port),
 		ResendAPIKey:   os.Getenv(ResendAPIKey),
 		AllowedOrigins: os.Getenv(AllowedOrigins),
 		TrustedProxies: proxies,
+		IssuerURL:      issuer,
 	}
 }

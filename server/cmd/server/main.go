@@ -13,8 +13,11 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/resend/resend-go/v3"
 
+	"gitlab.com/nauri/katana-id/server/agenttoken"
+
 	"gitlab.com/nauri/katana-id/server/internal/config"
 	"gitlab.com/nauri/katana-id/server/internal/db"
+	"gitlab.com/nauri/katana-id/server/internal/features/agents"
 	"gitlab.com/nauri/katana-id/server/internal/features/apikeys"
 	"gitlab.com/nauri/katana-id/server/internal/features/auth"
 	"gitlab.com/nauri/katana-id/server/internal/features/health"
@@ -42,23 +45,9 @@ func main() {
 	email := resend.NewClient(env.ResendAPIKey)
 	auth := auth.NewHandler(queries, email)
 	keys := apikeys.NewHandler(pool, auth.SessionEmail)
+	agentAuth := newAgentAuth(pool, auth.SessionEmail, env.IssuerURL)
 
-	r := chi.NewRouter()
-
-	r.Use(cors.Handler(middleware.CorsOptions()))
-
-	// Outside the limits: a throttled health check would take the server down.
-	r.Get("/health", health.Health)
-
-	perIP := func(n int) func(http.Handler) http.Handler {
-		return httprate.Limit(n, time.Minute, httprate.WithKeyFuncs(func(r *http.Request) (string, error) {
-			return httputil.ClientIP(r, env.TrustedProxies), nil
-		}))
-	}
-	r.Group(func(r chi.Router) {
-		r.Use(perIP(60))
-		routes(r, auth, keys, env, perIP)
-	})
+	r := newRouter(env, auth, keys, agentAuth)
 
 	port := os.Getenv("PORT")
 	log.Printf("🍊 Server is starting on port %s", port)
@@ -67,7 +56,32 @@ func main() {
 	}
 }
 
-func routes(r chi.Router, auth *auth.Handler, keys *apikeys.Handler, env *config.Env, perIP func(int) func(http.Handler) http.Handler) {
+func newRouter(env *config.Env, auth *auth.Handler, keys *apikeys.Handler, agentAuth agentAuth) http.Handler {
+	r := chi.NewRouter()
+
+	r.Use(cors.Handler(middleware.CorsOptions()))
+
+	// Outside the limits: a throttled health check would take the server down.
+	r.Get("/health", health.Health)
+	// Agents call these on every task or tool call, so they skip the 60/minute limit.
+	// Verifying is cheap and never touches the database.
+	r.Method(http.MethodGet, "/.well-known/jwks.json", agenttoken.JWKSHandler(agentAuth.keys))
+	r.Handle("/v1/verify", agentAuth.Verify())
+
+	perIP := func(n int) func(http.Handler) http.Handler {
+		return httprate.Limit(n, time.Minute, httprate.WithKeyFuncs(func(r *http.Request) (string, error) {
+			return httputil.ClientIP(r, env.TrustedProxies), nil
+		}))
+	}
+	r.Group(func(r chi.Router) {
+		r.Use(perIP(60))
+		routes(r, auth, keys, agentAuth.Handler, env, perIP)
+	})
+	r.With(perIP(600)).Method(http.MethodPost, "/v1/token", agentAuth.Exchange())
+	return r
+}
+
+func routes(r chi.Router, auth *auth.Handler, keys *apikeys.Handler, agentAuth *agents.Handler, env *config.Env, perIP func(int) func(http.Handler) http.Handler) {
 	r.Route("/auth", func(r chi.Router) {
 		r.With(perIP(5)).Post("/send-otp", auth.SendOTP)
 		r.Post("/verify-otp", auth.VerifyOTP)
@@ -77,6 +91,8 @@ func routes(r chi.Router, auth *auth.Handler, keys *apikeys.Handler, env *config
 
 	r.Route("/v1", func(r chi.Router) {
 		r.Route("/api-keys", keys.Routes)
+		r.Route("/grants", agentAuth.GrantRoutes)
+		r.Post("/agent-tokens/revoke", agentAuth.RevokeAll)
 		normalize.NewHandler(normalize.Config{
 			Normalizers:    []normalize.Normalizer{datetime.New()},
 			SessionEmail:   auth.SessionEmail,
