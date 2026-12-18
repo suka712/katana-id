@@ -20,7 +20,7 @@ export const Tag = ({ name, value, className }: { name: string; value?: string; 
 );
 
 const darkButton =
-  "tag inline-flex h-12 items-center justify-center border-l-[3px] border-signal bg-ink px-7 text-[0.8rem] text-paper transition-colors hover:bg-black";
+  "tag inline-flex h-12 items-center justify-center border-l-[3px] border-signal bg-ink px-7 text-[0.8rem] text-paper transition-colors hover:bg-white";
 
 export const SignInButton = ({ className }: { className?: string }) => (
   <Link to="/signin" className={cn(darkButton, className)}>

@@ -1,4 +1,7 @@
+import { useState } from "react";
+import { cn } from "@/lib/utils";
 import { Square, Tag } from "./bits";
+import { VerifierBox, type Tally } from "./VerifierBox";
 
 const Line = ({ children, delay, className }: { children: string; delay: number; className?: string }) => (
   <span className={`block overflow-hidden pb-[0.06em] ${className ?? ""}`}>
@@ -14,7 +17,53 @@ const Intro = () => (
   </p>
 );
 
-export const Hero = ({ onTry }: { onTry: () => void }) => (
+// The box's traffic is made up in the browser, so the tally says so, and its pause sits beside it
+const Counter = ({
+  tally,
+  paused,
+  onPause,
+  className,
+}: {
+  tally: Tally;
+  paused: boolean;
+  onPause: () => void;
+  className?: string;
+}) => (
+  <div className={cn("flex items-start gap-4", className)}>
+    <button
+      onClick={onPause}
+      aria-label={paused ? "Play the box's animation" : "Pause the box's animation"}
+      className="flex size-9 shrink-0 items-center justify-center rounded-full border border-rule text-soft transition-colors hover:border-signal hover:text-ink"
+    >
+      {paused ? (
+        <svg width="10" height="12" viewBox="0 0 10 12" aria-hidden>
+          <path d="M0 0l10 6-10 6z" fill="currentColor" />
+        </svg>
+      ) : (
+        <svg width="10" height="12" viewBox="0 0 10 12" aria-hidden>
+          <path d="M0 0h3v12H0zM7 0h3v12H7z" fill="currentColor" />
+        </svg>
+      )}
+    </button>
+    <p className="tag text-soft">
+      Simulated checks
+      <br />
+      {"// "}
+      {tally.ok.toLocaleString("en")} accepted
+      <br />
+      {"// "}
+      {tally.refused.toLocaleString("en")} refused
+    </p>
+  </div>
+);
+
+export const Hero = ({ onTry }: { onTry: () => void }) => {
+  const [tally, setTally] = useState<Tally>({ ok: 0, refused: 0, last: null });
+  const [paused, setPaused] = useState(false);
+  // With reduced motion the box shows one still moment, so there is nothing to count or pause
+  const [still] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const pause = () => setPaused((p) => !p);
+  return (
   <section id="top" className="relative overflow-hidden border-b border-rule">
     {/* Desktop: three columns, a band across the middle, the module sitting over it */}
     <div className="hidden min-h-[max(760px,calc(100svh-88px))] grid-cols-[30%_1fr_16%] grid-rows-[1fr_160px_1fr] lg:grid">
@@ -57,27 +106,24 @@ export const Hero = ({ onTry }: { onTry: () => void }) => (
         </button>
       </div>
       <div className="flex flex-col justify-between pt-6">
-        <p aria-hidden className="wide pl-[15vw] text-[clamp(3.6rem,6.5vw,8rem)] text-ink">
+        <p aria-hidden className="wide pl-[17vw] text-[clamp(3.6rem,6.5vw,8rem)] text-ink">
           <Line delay={380}>For AI</Line>
           <Line delay={480}>agents</Line>
         </p>
-        <div className="mb-9 ml-[15vw] flex items-center gap-0">
+        <div className="mb-9 ml-[17vw] flex items-center gap-0">
           <Square />
           <span className="draw h-px flex-1 bg-rule" style={{ animationDelay: "700ms" }} />
           <Tag name="Exchange" value="RFC 8693" className="pl-4 pr-10" />
         </div>
       </div>
       <div className="relative border-l border-rule">
-        <Square className="absolute bottom-20 right-8" />
+        {!still && <Counter tally={tally} paused={paused} onPause={pause} className="absolute bottom-[4.5rem] left-6 right-12" />}
       </div>
 
-      <img
-        src="/module.webp"
-        alt="An off-white hardware module with an orange face and a flip clock reading 05:00, cables running out to the left"
-        width={1600}
-        height={1008}
-        className="arrive pointer-events-none absolute left-[-3%] top-[30%] w-[min(48vw,940px)]"
-        style={{ animationDelay: "200ms" }}
+      <VerifierBox
+        onTally={setTally}
+        paused={paused}
+        className="arrive pointer-events-none absolute left-[-9%] top-[21%] w-[68vw] "
       />
     </div>
 
@@ -88,20 +134,15 @@ export const Hero = ({ onTry }: { onTry: () => void }) => (
         <Line delay={150}>Scoped</Line>
         <Line delay={240}>tokens</Line>
       </h1>
-      <img
-        src="/module.webp"
-        alt="An off-white hardware module with an orange face and a flip clock reading 05:00, cables running out to the left"
-        width={1600}
-        height={1008}
-        className="arrive -ml-5 my-2 w-[110%] max-w-[640px] sm:-ml-8"
-      />
+      <VerifierBox onTally={setTally}
+        paused={paused} className="arrive relative left-1/2 -mb-[13vw] -mt-[5vw] w-[156vw] max-w-none -translate-x-[50.85%]" />
       <p className="wide text-right text-[clamp(2.9rem,14.5vw,6.5rem)] text-ink">
         <Line delay={330}>For AI</Line>
         <Line delay={420}>agents</Line>
       </p>
       <div className="mt-10 grid gap-8 border-t border-rule pt-8 sm:grid-cols-2">
         <Intro />
-        <Tag name="Lives" value="5 minutes" />
+        {!still && <Counter tally={tally} paused={paused} onPause={pause} />}
       </div>
       <button onClick={onTry} className="mt-10 -mx-5 flex h-[76px] w-[calc(100%+2.5rem)] items-stretch border-t border-rule bg-panel sm:-mx-8 sm:w-[calc(100%+4rem)]">
         <span className="flex w-[76px] items-center justify-center bg-signal text-paper">
@@ -114,3 +155,4 @@ export const Hero = ({ onTry }: { onTry: () => void }) => (
     </div>
   </section>
 );
+};

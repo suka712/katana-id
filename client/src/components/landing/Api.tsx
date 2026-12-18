@@ -39,7 +39,7 @@ const Panel = ({
   children: React.ReactNode;
   className?: string;
 }) => (
-  <div className={`flex min-w-0 flex-col justify-between gap-12 p-6 sm:p-10 ${dark ? "bg-ink text-paper" : "text-ink"} ${className}`}>
+  <div className={`flex min-w-0 flex-col justify-between gap-12 p-6 sm:p-10 ${dark ? "border-t-2 border-t-signal bg-panel text-ink" : "text-ink"} ${className}`}>
     <div className="min-w-0">{children}</div>
     <div>
       <h3 className="wide text-[clamp(1.6rem,2.3vw,2.1rem)]">
@@ -71,7 +71,7 @@ export const Api = () => (
       <Panel title="Get" note="200" className="border-rule max-lg:border-b lg:border-r">
         <Code label="Token response">{response}</Code>
       </Panel>
-      <Panel title="Check" note="POST /v1/verify" className="bg-panel">
+      <Panel title="Check" note="POST /v1/verify">
         <Code label="Checking a token">{check}</Code>
       </Panel>
     </div>
