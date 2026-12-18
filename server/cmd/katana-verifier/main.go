@@ -17,6 +17,11 @@
 // resource in Katana-Resource as a JSON object. Requests the policy doesn't
 // allow get 403 denied. SIGHUP reads the file again; if the new rules don't
 // compile, the old ones stay in force.
+//
+// With -audit (and -nats) it records every answer as an audit event on the
+// bus: the token's user, agent, task and id, the action and the rule that
+// decided, and the outcome. katana-audit moves them into ClickHouse.
+// Recording never holds up an answer; see package audit.
 package main
 
 import (
@@ -34,7 +39,10 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"gitlab.com/nauri/katana-id/server/agenttoken"
+	"gitlab.com/nauri/katana-id/server/audit"
 	"gitlab.com/nauri/katana-id/server/policy"
 	"gitlab.com/nauri/katana-id/server/revbus"
 )
@@ -49,11 +57,13 @@ func main() {
 	natsURL := flag.String("nats", "", "the revocation bus: NATS server URLs, comma-separated")
 	maxStale := flag.Duration("max-stale", 0, "refuse every token once the bus has been unreachable this long; 0 never does")
 	policyFile := flag.String("policy", "", "rules deciding what each good token may do (see package policy); SIGHUP reloads")
+	auditOn := flag.Bool("audit", false, "record every answer as an audit event on the bus (needs -nats)")
+	node := flag.String("node", "", "this verifier's name in audit events (default: the host name)")
 	flag.Parse()
 	if *pprofAddr != "" {
 		go func() { log.Println(http.ListenAndServe(*pprofAddr, nil)) }() // DefaultServeMux: profiles only
 	}
-	if *issuer == "" || *jwks == "" {
+	if *issuer == "" || *jwks == "" || *auditOn && *natsURL == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -92,10 +102,23 @@ func main() {
 		go reloadOnHangup(*policyFile, live, stop)
 		opts = append(opts, agenttoken.WithAuthorizer(live.Authorizer()))
 	}
+	var nc *nats.Conn
+	if *natsURL != "" {
+		var err error
+		nc, err = nats.Connect(*natsURL, nats.Name("katana-verifier"), nats.MaxReconnects(-1))
+		if err != nil {
+			log.Fatalf("bus: %v", err)
+		}
+	}
+	var em *audit.Emitter
+	if *auditOn {
+		em = startAudit(nc, *node, *policyFile != "")
+		opts = append(opts, agenttoken.WithRecorder(recorder(em, *policyFile != "")))
+	}
 	verify := agenttoken.VerifyHandler(v, *audience, opts...)
 	stale := func() time.Duration { return 0 }
-	if *natsURL != "" {
-		f := follow(*natsURL, v, stop)
+	if nc != nil {
+		f := follow(nc, v, stop)
 		stale = f.Down
 		if *maxStale > 0 {
 			verify = refuseWhenStale(verify, f, *maxStale)
@@ -114,19 +137,29 @@ func main() {
 	})
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
 
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 		<-sig
-		close(stop)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		srv.Shutdown(ctx)
+		srv.Shutdown(ctx) // the last answers, then the last events, then the bus
+		if em != nil {
+			st := em.Close(ctx)
+			log.Printf("audit: %d events, %d published, %d dropped", st.Emitted, st.Published, st.Dropped)
+		}
+		close(stop)
+		if nc != nil {
+			nc.Close()
+		}
 	}()
 	log.Printf("katana-verifier on %s, trusting %s", *addr, *issuer)
 	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+	<-stopped // the last events are out
 }
 
 func loadPolicy(path string) (*policy.Policy, error) {
@@ -160,18 +193,58 @@ func reloadOnHangup(path string, live *policy.Live, stop chan struct{}) {
 	}
 }
 
-// follow connects to the bus and waits until every revocation that still
-// matters is applied: until then the verifier could accept a revoked token.
-func follow(url string, v *agenttoken.Verifier, stop chan struct{}) *revbus.Follower {
-	nc, err := nats.Connect(url, nats.Name("katana-verifier"), nats.MaxReconnects(-1))
-	if err != nil {
-		log.Fatalf("revocation bus: %v", err)
+func startAudit(nc *nats.Conn, node string, decides bool) *audit.Emitter {
+	if node == "" {
+		h, err := os.Hostname()
+		if err != nil {
+			log.Fatalf("audit: %v (name this verifier with -node)", err)
+		}
+		node = h
 	}
+	node = strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+			return r
+		}
+		return '_'
+	}, node)
+	js, err := jetstream.New(nc)
+	if err != nil {
+		log.Fatalf("audit: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	em, err := audit.NewEmitter(ctx, js, audit.EmitterOptions{Node: node}, audit.StreamOptions{})
+	if err != nil {
+		log.Fatalf("audit: %v", err)
+	}
+	log.Printf("audit: recording as %s", em.Node())
+	return em
+}
+
+// recorder turns each answer into an event: a decide event when a policy
+// judged a good token, a verify event otherwise.
+func recorder(em *audit.Emitter, decides bool) func(*agenttoken.Outcome) {
+	return func(o *agenttoken.Outcome) {
+		e := audit.Event{Kind: audit.KindVerify, Outcome: o.Code, Audience: o.Audience, Rule: o.Rule}
+		if c := o.Claims; c != nil {
+			e.User, e.Agent, e.Task, e.TokenID = c.Subject, c.Actor.Subject, c.TaskID, c.ID
+			if decides {
+				e.Kind = audit.KindDecide
+				e.Action = o.Request.Header.Get("Katana-Action")
+			}
+		}
+		em.Emit(e)
+	}
+}
+
+// follow follows the revocation bus and waits until every revocation that
+// still matters is applied: until then the verifier could accept a revoked
+// token.
+func follow(nc *nats.Conn, v *agenttoken.Verifier, stop chan struct{}) *revbus.Follower {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		<-stop
 		cancel()
-		nc.Close()
 	}()
 	f, err := revbus.Follow(ctx, nc, v, nil)
 	if err != nil {

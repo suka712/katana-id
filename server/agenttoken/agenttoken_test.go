@@ -662,3 +662,47 @@ func TestVerifyHandlerAuthorizer(t *testing.T) {
 		t.Fatalf("bad token: %d", rec.Code)
 	}
 }
+
+func TestVerifyHandlerRecorder(t *testing.T) {
+	f := setup(t, 0)
+	tok, c := f.issue(t, "u")
+	var got []Outcome
+	h := VerifyHandler(f.v, "calendar",
+		WithAuthorizer(func(r *http.Request, _ *Claims) (bool, string, error) {
+			if r.Header.Get("Katana-Action") == "" {
+				return false, "", errors.New("no action")
+			}
+			return r.Header.Get("Katana-Action") == "events.create", "line 4", nil
+		}),
+		WithRecorder(func(o *Outcome) { got = append(got, *o) }))
+	for _, tc := range []struct{ auth, action string }{
+		{"Bearer " + tok, "events.create"},
+		{"Bearer " + tok, "events.delete"},
+		{"Bearer " + tok, ""},
+		{"Bearer junk", "events.create"},
+		{"", "events.create"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/verify", nil)
+		if tc.auth != "" {
+			req.Header.Set("Authorization", tc.auth)
+		}
+		req.Header.Set("Katana-Action", tc.action)
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	want := []struct {
+		code, rule string
+		claims     bool
+	}{{"ok", "line 4", true}, {"denied", "line 4", true}, {"invalid_request", "", true}, {"malformed", "", false}, {"missing_token", "", false}}
+	if len(got) != len(want) {
+		t.Fatalf("%d outcomes recorded, want %d", len(got), len(want))
+	}
+	for i, w := range want {
+		o := got[i]
+		if o.Code != w.code || o.Rule != w.rule || (o.Claims != nil) != w.claims || o.Request == nil {
+			t.Errorf("outcome %d: %+v, want %+v", i, o, w)
+		}
+		if w.claims && (o.Claims.ID != c.ID || o.Audience != "calendar") {
+			t.Errorf("outcome %d: claims %+v audience %q", i, o.Claims, o.Audience)
+		}
+	}
+}

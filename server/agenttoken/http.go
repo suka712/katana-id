@@ -26,11 +26,17 @@ func VerifyHandler(v *Verifier, defaultAudience string, opts ...HandlerOption) h
 	for _, opt := range opts {
 		opt(&o)
 	}
+	record := func(r *http.Request, c *Claims, aud, code, rule string) {
+		if o.record != nil {
+			o.record(&Outcome{Request: r, Claims: c, Audience: aud, Code: code, Rule: rule})
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		token, ok := bearer(r.Header.Get("Authorization"))
 		if !ok {
 			refuse(w, "missing_token", "send the token as Authorization: Bearer <token>")
+			record(r, nil, "", "missing_token", "")
 			return
 		}
 		aud := r.Header.Get("Katana-Audience")
@@ -44,6 +50,7 @@ func VerifyHandler(v *Verifier, defaultAudience string, opts ...HandlerOption) h
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
 			w.Write([]byte(`{"active":false,"error":"missing_audience"}`))
+			record(r, nil, "", "missing_audience", "")
 			return
 		}
 		c, err := v.Verify(token, aud)
@@ -53,16 +60,21 @@ func VerifyHandler(v *Verifier, defaultAudience string, opts ...HandlerOption) h
 				e = ErrMalformed
 			}
 			refuse(w, e.Code, e.Message)
+			record(r, nil, aud, e.Code, "")
 			return
 		}
 		h := w.Header()
 		h.Set("Content-Type", "application/json")
+		var rule string
 		if o.authorize != nil {
-			allow, rule, err := o.authorize(r, &c)
+			var allow bool
+			var err error
+			allow, rule, err = o.authorize(r, &c)
 			if err != nil {
 				w.WriteHeader(http.StatusBadRequest)
 				b := append([]byte(`{"active":false,"error":"invalid_request","error_description":`), appendString(nil, err.Error())...)
 				w.Write(append(b, '}'))
+				record(r, &c, aud, "invalid_request", "")
 				return
 			}
 			if rule != "" {
@@ -73,6 +85,7 @@ func VerifyHandler(v *Verifier, defaultAudience string, opts ...HandlerOption) h
 				w.WriteHeader(http.StatusForbidden)
 				b := append([]byte(`{"active":false,"error":"denied","rule":`), appendString(nil, rule)...)
 				w.Write(append(b, '}'))
+				record(r, &c, aud, "denied", rule)
 				return
 			}
 		}
@@ -81,6 +94,7 @@ func VerifyHandler(v *Verifier, defaultAudience string, opts ...HandlerOption) h
 		h.Set("Katana-Scope", c.Scope)
 		h.Set("Katana-Task", c.TaskID)
 		w.Write(activeJSON(&c))
+		record(r, &c, aud, "ok", rule)
 	})
 }
 
@@ -94,6 +108,25 @@ type Authorizer func(r *http.Request, c *Claims) (allow bool, rule string, err e
 
 type handlerOptions struct {
 	authorize Authorizer
+	record    func(*Outcome)
+}
+
+// Outcome is how VerifyHandler answered one request, for WithRecorder.
+type Outcome struct {
+	Request  *http.Request
+	Claims   *Claims // nil when the token was refused: its claims are unchecked
+	Audience string
+	// Code is "ok", or the error the client got: an Error code such as
+	// "expired", or "missing_token", "missing_audience", "invalid_request",
+	// "denied".
+	Code string
+	Rule string // the policy rule that decided, if any
+}
+
+// WithRecorder calls record after every answer, for an audit log. It runs
+// on the request path, so it must not block.
+func WithRecorder(record func(*Outcome)) HandlerOption {
+	return func(o *handlerOptions) { o.record = record }
 }
 
 // WithAuthorizer makes VerifyHandler ask authorize about every request whose

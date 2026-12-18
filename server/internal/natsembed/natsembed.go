@@ -22,6 +22,12 @@ type Options struct {
 	Listen string
 	// MaxMemory caps JetStream's memory streams. Default 64 MiB.
 	MaxMemory int64
+	// MaxStore caps JetStream's disk streams, such as the audit stream.
+	// Default 64 MiB.
+	MaxStore int64
+	// StoreDir is where disk streams live. Default: a temporary directory,
+	// removed by Close.
+	StoreDir string
 }
 
 // Server is a running embedded NATS server.
@@ -32,15 +38,19 @@ type Server struct {
 
 // Start runs the server and waits until it takes connections.
 func Start(o Options) (*Server, error) {
-	dir, err := os.MkdirTemp("", "katana-nats-")
-	if err != nil {
-		return nil, err
+	dir, temp := o.StoreDir, false
+	if dir == "" {
+		var err error
+		if dir, err = os.MkdirTemp("", "katana-nats-"); err != nil {
+			return nil, err
+		}
+		temp = true
 	}
 	opts := &server.Options{
 		ServerName:         "katana",
 		JetStream:          true,
 		JetStreamMaxMemory: o.MaxMemory,
-		JetStreamMaxStore:  64 << 20, // Katana's streams live in memory; this bounds anything else
+		JetStreamMaxStore:  o.MaxStore,
 		StoreDir:           dir,
 		NoSigs:             true,
 		NoLog:              true,
@@ -48,6 +58,9 @@ func Start(o Options) (*Server, error) {
 	}
 	if opts.JetStreamMaxMemory == 0 {
 		opts.JetStreamMaxMemory = 64 << 20
+	}
+	if opts.JetStreamMaxStore == 0 {
+		opts.JetStreamMaxStore = 64 << 20
 	}
 	if o.Listen != "" {
 		host, port, err := net.SplitHostPort(o.Listen)
@@ -64,14 +77,21 @@ func Start(o Options) (*Server, error) {
 	}
 	ns, err := server.NewServer(opts)
 	if err != nil {
-		os.RemoveAll(dir)
+		if temp {
+			os.RemoveAll(dir)
+		}
 		return nil, fmt.Errorf("natsembed: %w", err)
 	}
 	go ns.Start()
 	if !ns.ReadyForConnections(10 * time.Second) {
 		ns.Shutdown()
-		os.RemoveAll(dir)
+		if temp {
+			os.RemoveAll(dir)
+		}
 		return nil, fmt.Errorf("natsembed: the server did not start")
+	}
+	if !temp {
+		dir = "" // not ours to remove
 	}
 	return &Server{ns: ns, storeDir: dir}, nil
 }
@@ -84,9 +104,12 @@ func (s *Server) Connect(opts ...nats.Option) (*nats.Conn, error) {
 // URL is the address for clients in other processes, when it listens.
 func (s *Server) URL() string { return s.ns.ClientURL() }
 
-// Close stops the server and removes its files.
+// Close stops the server and removes its files, unless Options.StoreDir
+// named where they go.
 func (s *Server) Close() {
 	s.ns.Shutdown()
 	s.ns.WaitForShutdown()
-	os.RemoveAll(s.storeDir)
+	if s.storeDir != "" {
+		os.RemoveAll(s.storeDir)
+	}
 }

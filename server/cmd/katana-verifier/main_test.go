@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -8,18 +9,33 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
+
 	"gitlab.com/nauri/katana-id/server/agenttoken"
+	"gitlab.com/nauri/katana-id/server/audit"
+	"gitlab.com/nauri/katana-id/server/internal/natsembed"
+	"gitlab.com/nauri/katana-id/server/revbus"
 )
 
-// TestPolicy runs the real binary: a good token is allowed or denied by the
-// -policy file, and SIGHUP puts new rules in force unless they don't compile.
-func TestPolicy(t *testing.T) {
+// verifier is a katana-verifier process under test.
+type verifier struct {
+	addr  string
+	token string // good for audience calendar, user u1, agent scheduler-7
+	rules string // the -policy file
+	cmd   *exec.Cmd
+	logs  *lockedBuffer
+}
+
+// startVerifier builds and runs the binary with a policy file and args.
+func startVerifier(t *testing.T, policySrc string, args ...string) *verifier {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("builds and runs the binary")
 	}
@@ -34,13 +50,8 @@ func TestPolicy(t *testing.T) {
 	}
 	jwks := filepath.Join(dir, "jwks.json")
 	rules := filepath.Join(dir, "rules.policy")
-	write := func(path, s string) {
-		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(jwks, string(agenttoken.MarshalJWKS(key)))
-	write(rules, "allow events.create if resource.calendar == user\n")
+	writeFile(t, jwks, string(agenttoken.MarshalJWKS(key)))
+	writeFile(t, rules, policySrc)
 
 	ring, err := agenttoken.NewKeyringWith(key, time.Hour)
 	if err != nil {
@@ -58,9 +69,9 @@ func TestPolicy(t *testing.T) {
 	}
 	addr := l.Addr().String()
 	l.Close()
-	var logs lockedBuffer
-	cmd := exec.Command(bin, "-addr", addr, "-issuer", iss.Name, "-jwks", jwks, "-audience", "calendar", "-policy", rules)
-	cmd.Stdout, cmd.Stderr = &logs, &logs
+	logs := &lockedBuffer{}
+	cmd := exec.Command(bin, append([]string{"-addr", addr, "-issuer", iss.Name, "-jwks", jwks, "-audience", "calendar", "-policy", rules}, args...)...)
+	cmd.Stdout, cmd.Stderr = logs, logs
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -76,27 +87,47 @@ func TestPolicy(t *testing.T) {
 			r.Body.Close()
 			break
 		}
-		if i == 100 {
+		if i == 200 {
 			t.Fatal("verifier never came up")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	return &verifier{addr: addr, token: tok, rules: rules, cmd: cmd, logs: logs}
+}
 
-	ask := func(action, resource string) (int, string) {
-		req, _ := http.NewRequest("POST", "http://"+addr+"/v1/verify", nil)
-		req.Header.Set("Authorization", "Bearer "+tok)
-		req.Header.Set("Katana-Action", action)
-		if resource != "" {
-			req.Header.Set("Katana-Resource", resource)
-		}
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		b, _ := io.ReadAll(res.Body)
-		return res.StatusCode, fmt.Sprintf("%s %s", res.Header.Get("Katana-Rule"), b)
+func writeFile(t *testing.T, path, s string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+		t.Fatal(err)
 	}
+}
+
+// ask sends one verify request and returns the status, the Katana-Rule
+// header and the body.
+func (v *verifier) ask(t *testing.T, token, action, resource string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest("POST", "http://"+v.addr+"/v1/verify", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Katana-Action", action)
+	if resource != "" {
+		req.Header.Set("Katana-Resource", resource)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, fmt.Sprintf("%s %s", res.Header.Get("Katana-Rule"), b)
+}
+
+// TestPolicy runs the real binary: a good token is allowed or denied by the
+// -policy file, and SIGHUP puts new rules in force unless they don't compile.
+func TestPolicy(t *testing.T) {
+	v := startVerifier(t, "allow events.create if resource.calendar == user\n")
+	cmd, logs, rules := v.cmd, v.logs, v.rules
+	write := func(path, s string) { writeFile(t, path, s) }
+	ask := func(action, resource string) (int, string) { return v.ask(t, v.token, action, resource) }
 	expect := func(action, resource string, status int, has string) {
 		t.Helper()
 		if code, body := ask(action, resource); code != status || !strings.Contains(body, has) {
@@ -143,4 +174,75 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
+}
+
+// TestAudit: with -audit, every answer becomes an event on the bus, and the
+// last ones go out when the verifier stops.
+func TestAudit(t *testing.T) {
+	ns, err := natsembed.Start(natsembed.Options{Listen: "127.0.0.1:0", MaxStore: 256 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ns.Close()
+	nc, err := ns.Connect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, _ := jetstream.New(nc)
+	ctx := context.Background()
+	if err := audit.EnsureStream(ctx, js, audit.StreamOptions{MaxBytes: 64 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := revbus.NewPublisher(ctx, nc, revbus.StreamOptions{}) // the verifier follows it
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pub.Close(ctx)
+	v := startVerifier(t, "allow events.create if resource.calendar == user\n", "-nats", ns.URL(), "-audit", "-node", "test.host")
+	v.ask(t, v.token, "events.create", `{"calendar":"u1"}`)
+	v.ask(t, v.token, "events.delete", `{"calendar":"u1"}`)
+	v.ask(t, "junk", "events.create", "")
+	v.cmd.Process.Signal(syscall.SIGTERM)
+	v.cmd.Wait()
+
+	cons, err := js.CreateOrUpdateConsumer(ctx, audit.Stream, jetstream.ConsumerConfig{Durable: "test", AckPolicy: jetstream.AckExplicitPolicy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := cons.Fetch(10, jetstream.FetchMaxWait(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for msg := range batch.Messages() {
+		bt, err := audit.ReadBatch(msg.Data())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(bt.Node, "test_host-") {
+			t.Errorf("node %q", bt.Node)
+		}
+		var e audit.RawEvent
+		for {
+			ok, err := bt.Next(&e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ok {
+				break
+			}
+			ev := e.Event()
+			got = append(got, fmt.Sprintf("%s %s %s %s %s %s", audit.Kinds[ev.Kind], ev.Outcome, ev.User, ev.Agent, ev.Action, ev.Rule))
+		}
+	}
+	slices.Sort(got)
+	want := []string{
+		"decide denied u1 scheduler-7 events.delete ",
+		"decide ok u1 scheduler-7 events.create line 1",
+		"verify malformed    ",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
 }

@@ -137,3 +137,33 @@ refuses what the policy denies. In Go, without HTTP:
 `policy.Compile(src)` then `p.Allowed(policy.Input(&claims, "events.create", resource))`.
 A decision takes well under a microsecond; `bench/README.md` compares it with
 OPA on the same rules.
+
+## 6. The audit log
+
+Every answer can be recorded: which agent, for which user, asked to do what,
+which rule decided, and what came of it. `katana-verifier -audit` puts an
+event on the bus for each request; `katana-audit` moves them into ClickHouse.
+
+```sh
+katana-verifier ... -nats nats://bus.internal:4222 -audit -node verifier-eu-1
+katana-audit -nats nats://bus.internal:4222 -clickhouse http://katana:secret@clickhouse.internal:8123/katana
+```
+
+```sql
+-- What has scheduler-7 done for this user today, and what was refused?
+SELECT time, kind, action, outcome, rule
+FROM audit_events
+WHERE user_id = 'u_123' AND agent_id = 'scheduler-7' AND time > today()
+ORDER BY time
+```
+
+Recording never holds up an answer: `Emit` costs well under a microsecond
+and returns before anything leaves the process. Events go to the bus in
+batches every 100 ms, onto a stream on disk that keeps each batch until
+ClickHouse has it. If ClickHouse is down, events wait on the stream (1 GiB by
+default, about ten million events); if the stream fills too, verifiers queue
+64 MiB more each, then drop events and count them. Nothing goes missing
+without being counted. Rows are kept 90 days.
+
+The stream is created by whichever of the two starts first, with its size;
+change it afterwards with the `nats` CLI.
