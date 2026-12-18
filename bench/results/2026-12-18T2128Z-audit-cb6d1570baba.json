@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "kind": "audit",
+  "date": "2026-12-18T21:28:05Z",
+  "label": "dev-only",
+  "commit": "cb6d1570baba",
+  "dirty": false,
+  "machine": {
+    "os": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M2",
+    "cores": 8,
+    "memory_gb": 16,
+    "notes": "4 performance + 4 efficiency cores"
+  },
+  "go": "go1.25.5",
+  "command": "katana-bench audit -clickhouse http://katana:dev-only-local@127.0.0.1:18123/katana_bench -rate 250000 -duration 10m -emitters 4 -note Fanless MacBook Air M2 in Low Power Mode, kept awake with caffeinate; ClickHouse 26.11 in Docker Desktop (8 CPUs, 8 GB) on the same Mac",
+  "audit": {
+    "rate": 250000,
+    "duration": "10m0s",
+    "emitters": 4,
+    "clickhouse": "26.11.20.21, local Docker container",
+    "bus": "NATS in its own process, stream on local disk",
+    "sent": 150000000,
+    "dropped": 0,
+    "stored": 150000000,
+    "unique": 150000000,
+    "lost": 0,
+    "duplicates": 0,
+    "send_seconds": 600.00074,
+    "drain_seconds": 1.095382208,
+    "sent_per_second": 249999.69166704695,
+    "stored_per_second": 249724.92757606675,
+    "backlog_peak_bytes": 47088986,
+    "lag_us": {
+      "p50": 609252,
+      "p90": 1019624,
+      "p99": 1145733,
+      "p99_9": 1166794,
+      "max": 1199453,
+      "mean": 609285.66261078
+    },
+    "emit_ns": {
+      "p50": 209,
+      "p90": 584,
+      "p99": 1292,
+      "p99_9": 9959,
+      "max": 223103,
+      "mean": 316.94589926682414
+    },
+    "emit_histogram": "HISTFAAABKB42kRQb2hcWRV/93fvvN+7LzPTOfNmJ7PJdHYy5M3LjrGkcTaEUHdDCGt3jb1hiaUU0XXpF0UUqh9lWVYdlrDUUktsawlSpIS0VqlSpdRQShGttWiotfqhrRKK9IMWlFJEi7w3KQ7MOff9/pzzu7f+ze9EnudXvf5Pb3fleR6WBra81x5vI/hUuewe3ldPv+LWfvNRd/ecbPy15ZbPjNz+Y8ldWBtzF/4eXP69uBMrA49v5dxPz1q3cUvd+J52l76N5Z5yR87BPfzcyoZyTzfVr77obnxXu8sn1ZmfwZ2+ggcnlTtxUbutr//ysXLXN9T6593yH5Rb6/a+4J6+cTZ2q869F51vu6M77xbd8oi7FmyK2yr8gG617I7n1kN3Nbhq3LG8W9UbdA/8m9o9CdwjXMm5Z+ZDuHu++4+6ZNwdswp32Xdb6oJxT/S/lDvlu2X0jDtvjsGd9V0P/9YfOWreQ3zdT3p+cjuX/C4X31WndNzTd1R8yyTHTbKpk2c6XlHriD/Euor/huQeki0k1xAf/LOKf6z2x2tIziC5iOShihe/r+IP1IH4iUo2VXJHJT3ES8sqXlWvx1dUclMlj1RyScUH3o0PzsUfqOTnKjmtkmUVzxyO94/HR1TybnI4WVHx1Gy81BzsKXlfRYflkAwtyFvyVvQl+Vr0tryvZKIjX5bF6NX03HhVluSd6B35bLQgn5H5uhyU/dEhOSTFOTkg+6IFeTPaK5PSqkpTpqNdMinNpszKaNSVdjQrM9KoyJSMRRMyLsWWjMlk1JJ21JGa1I0MST4qSVPyRRmS0WiX1KKGVKQUpCWqSVlQlI40o4bUoo6UpRRKUSpRQzpSKktL6lFThtJdUg2kKc0dbdY5zl3s2mmOcZKTbISc4BTbHOdQk/Oc5Thn7DRTfpxzdpHT3MNx7rUTnOci59mqcpFv83UusTbBLt/kLPfZLqc5k37ZKS6wwyl27Dz3cQ+7bFQ4zw7nuJelMU5zitOcsFPZji732C5b7KQRbJtjnGCN5TRVg022GaZtlG1WbYNDHGOTddtinRWOsm4brDLPCssBWxzKHMawwhJrrNkKqyyzyKKtssYiyyzbGlO+ztAwoM8Sq0TIMgNWGNiAJZbos2iDDMsztNudATKHzzwBgiUahjZkyDwDwob0aWgY2FQYZD0UpJgF/XSC9elLwNAGTHHQz/me0cbzrc/QC7Sv4QU68IyFBw0v1GmFzlTaeIbG3yYCHXp57XtBRiD7p9VPxfY5kpl06Bmdjg2YIoFn+kM1BqCDTOezr08D+IR97oIG4fVd6eT0BM/XkJQx2myzaWywHzarNBpiNArwUHieLvN75v9KgigYYicIm25KNxriFfT7iCEG+9rUZfoPU8j8GpLeP52AghFoM2h2YxCC9FooYDCTDfZfEhrfUkgyPtuagRFG/J0YhsWIGUaEjyMyO0wOO5BDhBeBHDx4gIXFG9B4EZ8EYryEl9Npu/EJDGIYHl7ApzGAV+AhzfsyNBK8hN34icIwCvgqfqHwWwWNHH6oQLyGF/ANhT8B/1C4r/FrhY/hL8A/gR9p/NfgfwMAyL3pQg==",
+    "note": "Fanless MacBook Air M2 in Low Power Mode, kept awake with caffeinate; ClickHouse 26.11 in Docker Desktop (8 CPUs, 8 GB) on the same Mac"
+  }
+}

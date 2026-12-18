@@ -6,9 +6,10 @@ Go version, the exact command and the raw data (every run's ns/op, or the raw
 HDR latency histogram). The table below is built from those files by
 `katana-bench report`; don't edit it by hand.
 
-**Labels.** `dev-only` results come from a developer machine (an M2 Mac with 4
-performance and 4 efficiency cores, sharing the machine with everything else
-open on it). They show direction, not capacity, and are never quoted as
+**Labels.** `dev-only` results come from a developer machine (a fanless M2
+MacBook Air with 4 performance and 4 efficiency cores, sharing the machine with
+everything else open on it; Low Power Mode was on when checked on Dec 19, so
+likely for earlier runs too). They show direction, not capacity, and are never quoted as
 headline numbers. Only runs on the reference machines (two 8-vCPU AWS compute
 instances in one zone: one server, one load generator) are labelled `headline`.
 
@@ -113,6 +114,44 @@ a warning means "look", not "revert": rerun the job before acting on it.
 
 ## Findings so far (dev-only)
 
+- **Audit ingest holds 250k events/s for 10 minutes on the Mac, with
+  ClickHouse on the same machine** (Dec 19): 150M events, each stored once,
+  none lost; the backlog never passed 47 MB, and lag from `Emit` to stored
+  stayed at 0.6 s p50, 1.2 s max. At 500k/s it kept up for a minute (30M
+  stored once, 1.9 s p99 lag) but not for ten (below). Drained on its own,
+  the ingester stored 868k/s from a 15M backlog. One 250k/s run was voided:
+  the Mac slept through 15 minutes of it; reruns are kept awake with
+  `caffeinate`.
+- **The audit benchmark caught a silent-loss bug in the first ingester**
+  (Dec 18): 3,558,871 of 15M events acknowledged but never stored, reported
+  as lost (exit 4). Near a flush deadline the ingester fetched with waits as
+  short as 1 ms, so NATS delivered batches into pull requests the client had
+  already given up on; two minutes later the stream sent them again, and the
+  ingester, assuming batches arrive in order, took them for stored ones. It
+  now uses the continuous pull iterator, assumes no order, and tracks each
+  batch as on its way or stored (`server/audit/ingest.go`).
+- **A missing audit event is always a counted one** (Dec 18). In the two
+  10-minute runs at 500k/s the stream filled and emitters dropped 41.7M and
+  77.2M of 300M events; ClickHouse held exactly the rest, each once. Drops
+  are the designed answer to a full stream, so the 500k/s target failed on
+  this machine; nothing went missing that wasn't counted.
+- **On the Mac, ClickHouse is what runs out** (Dec 19). Every Katana process
+  together (four emitters at 500k/s, NATS, the ingester) used about 1.3
+  cores; ClickHouse's container used 2.7 cores at one minute and 5.7 by
+  three, storing ~290k/s. Per row, measured on its own: about 1.15 µs
+  parsing RowBinary over HTTP (one thread per insert), 0.37 µs writing,
+  and ~0.33 µs every time a merge rewrites it. Long runs on this fanless
+  MacBook Air slow 2 to 4 times as it heats, so its 10-minute numbers
+  measure the laptop as much as the pipeline; the headline run puts
+  ClickHouse on its own machine, as planned.
+- **Codec and insert size don't change ClickHouse's CPU** (Dec 19, same
+  rows, interleaved): ZSTD(1) and LZ4 both 370 ms per 100k rows inserted and
+  33 ms merged; ZSTD 27% smaller. 200k- and 500k-row inserts cost the same
+  per row; bigger ones make fewer parts to merge.
+- **Emit costs 74 ns on one core, 46 ns with eight** (`go test -bench Emit
+  ./audit`, no stream), without allocating. In the runs, with the machine
+  saturated, every 64th call timed: ~0.2 to 0.7 µs at p50.
+
 - **The check is not the cost of HTTP verify.** A CPU profile of
   `katana-verifier` at 30k req/s on the Mac (Dec 18) put the verify handler
   under 1% of its CPU: 41% went to read/write system calls, 24% to the network
@@ -163,6 +202,8 @@ a warning means "look", not "revert": rerun the job before acting on it.
 <!-- results:start -->
 | Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
 |---|---|---|---|---|---|---|
+| 2026-12-18 21:28 | dev-only | Apple M2, 8 cores | Audit ingest: 250k events/s for 10m0s from 4 emitters, through NATS on disk into ClickHouse (lag from Emit to stored) | **150.0M of 150.0M stored**, 0 lost, 0 duplicated; 250k stored/s | 609.25 ms / **1.1 s** / 1.2 s | `cb6d1570baba` |
+| 2026-12-18 20:45 | dev-only | Apple M2, 8 cores | Audit ingest: 500k events/s for 10m0s from 4 emitters, through NATS on disk into ClickHouse (lag from Emit to stored) | **222.8M of 300.0M stored**, 77.2M dropped by emitters (stream full), 0 unaccounted, 0 duplicated; 263k stored/s | 237.1 s / **311.7 s** / 313.9 s | `3d42196f839c` |
 | 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: Katana | **32.2M decisions/s** on all cores; **71x** faster than OPA 1.23.3, Go map input at p50 | 0.17 µs / **0.38 µs** / 0.46 µs | `78f80d00c47b` |
 | 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, input converted ahead | **153k decisions/s** on all cores | 12.26 µs / **35.30 µs** / 58.53 µs | `78f80d00c47b` |
 | 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, Go map input | **186k decisions/s** on all cores | 11.88 µs / **28.88 µs** / 65.18 µs | `78f80d00c47b` |
