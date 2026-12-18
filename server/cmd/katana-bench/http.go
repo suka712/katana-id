@@ -16,41 +16,6 @@ import (
 	"gitlab.com/nauri/katana-id/server/agenttoken"
 )
 
-type HTTPStats struct {
-	URL        string  `json:"url"`
-	TargetRate int     `json:"target_rate"` // requests per second, fixed (open loop)
-	Duration   string  `json:"duration"`
-	Warmup     string  `json:"warmup"`
-	Tokens     int     `json:"tokens"`
-	Workers    int     `json:"workers"`
-	Sent       int64   `json:"sent"`
-	OK         int64   `json:"ok"`
-	Failed     int64   `json:"failed"`
-	Achieved   float64 `json:"achieved_rate"`
-	// Latency is measured from when a request was due, not when it was sent,
-	// so a stalled server shows up as latency instead of hiding as fewer requests.
-	LatencyUS LatencySummary `json:"latency_us"`
-	// The two parts of that latency: how late the generator handed a request
-	// to a worker (high means the generator, not the server, fell behind and
-	// the run says little), and how long the server took once it was sent.
-	SendLagUS LatencySummary   `json:"send_lag_us"`
-	ServiceUS LatencySummary   `json:"service_us"`
-	Statuses  map[string]int64 `json:"statuses"`
-	// Histogram is the raw HDR histogram in microseconds, V2 compressed and
-	// base64-encoded (the HdrHistogram log format), for anyone to re-read.
-	Histogram string `json:"histogram"`
-	Note      string `json:"note,omitempty"`
-}
-
-type LatencySummary struct {
-	P50  int64   `json:"p50"`
-	P90  int64   `json:"p90"`
-	P99  int64   `json:"p99"`
-	P999 int64   `json:"p99_9"`
-	Max  int64   `json:"max"`
-	Mean float64 `json:"mean"`
-}
-
 // httpCmd sends requests at a fixed rate whatever the server does (open loop)
 // and records every latency in an HDR histogram.
 func httpCmd(args []string) error {
@@ -136,7 +101,7 @@ func httpCmd(args []string) error {
 		Histogram: string(enc),
 		Note:      *note,
 	}
-	path, err := res.save(*out)
+	path, err := res.Save(*out)
 	if err != nil {
 		return err
 	}
@@ -239,11 +204,4 @@ func (g *generator) send() string {
 	io.Copy(io.Discard, res.Body)
 	res.Body.Close()
 	return strconv.Itoa(res.StatusCode)
-}
-
-func summarize(h *hdrhistogram.Histogram) LatencySummary {
-	return LatencySummary{
-		P50: h.ValueAtQuantile(50), P90: h.ValueAtQuantile(90), P99: h.ValueAtQuantile(99),
-		P999: h.ValueAtQuantile(99.9), Max: h.Max(), Mean: h.Mean(),
-	}
 }

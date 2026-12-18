@@ -43,6 +43,24 @@ bench:
     paths: [bench/ci/]
     expire_in: 30 days
 
+# Katana's policy engine must decide like OPA on the same rules: the rules
+# file and random policies (bench/policy, a module of its own because of OPA).
+policy:
+  stage: check
+  image: golang:1.27
+  variables:
+    GOPATH: $CI_PROJECT_DIR/.go
+  cache:
+    key: go-policy-$CI_COMMIT_REF_SLUG
+    paths: [.go/pkg/mod]
+  rules:
+    - changes: [server/policy/**/*, server/benchfmt/**/*, bench/policy/**/*, .gitlab-ci.yml]
+  script:
+    - cd bench/policy
+    - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+    - go vet ./...
+    - go test . -args -policies 2000
+
 client:
   stage: check
   image: node:22

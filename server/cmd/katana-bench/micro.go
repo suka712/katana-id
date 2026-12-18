@@ -14,19 +14,6 @@ import (
 	"strings"
 )
 
-// Micro is one Go benchmark over all its runs.
-type Micro struct {
-	Name    string    `json:"name"`
-	Procs   int       `json:"procs"` // GOMAXPROCS: the benchmarks run on every core
-	Runs    int       `json:"runs"`
-	NsPerOp []float64 `json:"ns_per_op"` // every run, as measured
-	// MedianNsPerOp is wall time per operation with all cores busy, so
-	// 1e9 / MedianNsPerOp is the throughput of the whole machine.
-	MedianNsPerOp float64 `json:"median_ns_per_op"`
-	PerSecond     float64 `json:"per_second"`
-	AllocsPerOp   float64 `json:"allocs_per_op"`
-}
-
 const defaultBench = "^Benchmark(VerifyCached|VerifyCold|Issue)$"
 
 func microCmd(args []string) error {
@@ -63,7 +50,7 @@ func microCmd(args []string) error {
 	if len(res.Micro) == 0 {
 		return fmt.Errorf("no benchmark results in the go test output")
 	}
-	path, err := res.save(*out)
+	path, err := res.Save(*out)
 	if err != nil {
 		return err
 	}

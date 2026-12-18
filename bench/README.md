@@ -20,6 +20,7 @@ instances in one zone: one server, one load generator) are labelled `headline`.
 | Cold token checks | `BenchmarkVerifyCold`: the same with the cache off, so every check verifies the Ed25519 signature | 100k/s on 8 vCPU |
 | Token signing | `BenchmarkIssue`: the issuer's signing step, all cores | (issuance target, 20k/s at p99 under 10 ms, is measured over HTTP later) |
 | Verify over HTTP | `katana-bench http` against `katana-verifier`: a fixed arrival rate (open loop), latency from when each request was due | 150k req/s at p99 under 2 ms |
+| Policy decision | `bench/policy`: the 21 rules in `bench/policy/rules.policy` for four tools, given to Katana's engine and, through `policy.ToRego`, to OPA; the same 10,000 generated inputs; each decision timed alone on one goroutine, then decisions a second with every core busy | p99 under 20 µs, 5x faster than OPA on the same rules |
 | Revocation reach | `katana-bench revoke`: 50 verifier processes follow the revocation bus, each with every test token already checked and cached; 1,000 token revocations go on the bus at a fixed rate; each verifier reports the moment it refuses a revoked token | p99 under 250 ms to 50 verifiers |
 
 The micro benchmarks live in `server/agenttoken/bench_test.go`. Each runs on
@@ -47,6 +48,9 @@ go run ./cmd/katana-bench http -keys /tmp/kb -rate 20000 -duration 60s
 # Revocation reach: NATS inside katana-bench, 50 verifier processes, 1,000 revocations at 100/s
 go build -o /tmp/kb/ ./cmd/katana-bench && /tmp/kb/katana-bench revoke -verifiers 50 -revocations 1000 -rate 100
 
+# Policy decisions, Katana against OPA. A module of its own, so OPA stays out of the server's dependencies
+(cd ../bench/policy && go run . -duration 10s)
+
 # Rebuild the table below
 go run ./cmd/katana-bench report
 ```
@@ -55,6 +59,17 @@ Build the binaries (`go build -o /tmp/kb/ ./cmd/...`) for real runs: `go run`
 works but adds its own compile step to the clock. On one machine the load
 generator and the verifier compete for the same cores, which is one more reason
 Mac runs are `dev-only`. Pass `-note` to record anything unusual about a run.
+
+### How the policy test keeps the comparison fair
+
+Both engines get the same rules: `policy.ToRego` writes OPA's from the same
+file. Before timing, the run checks that every engine decides every input the
+same way, and `go test` in `bench/policy` checks the rules file on 20,000
+inputs and 400 random policies on 200 inputs each (CI runs 2,000). OPA is
+timed twice: given a Go map, which it converts on every call, and given input
+it converted ahead, its fastest path. The speed-up quoted is against the
+fastest. Each decision is timed alone, so its latency includes reading the
+clock twice, a few tens of nanoseconds: that weighs on Katana, not on OPA.
 
 ### What the revocation test times
 

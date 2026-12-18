@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"gitlab.com/nauri/katana-id/server/benchfmt"
 )
 
 const (
@@ -86,6 +88,23 @@ func reportCmd(args []string) error {
 				}
 				row(name, fmt.Sprintf("**%s %s** (median of %d)", human(m.PerSecond), unit, m.Runs), "")
 			}
+		case r.Policy != nil:
+			pl := r.Policy
+			var best *benchfmt.EngineStats // OPA at its fastest: the baseline to beat
+			for i, e := range pl.Engines {
+				if strings.HasPrefix(e.Name, "opa") && (best == nil || e.LatencyNS.P99 < best.LatencyNS.P99) {
+					best = &pl.Engines[i]
+				}
+			}
+			for _, e := range pl.Engines {
+				result := fmt.Sprintf("**%s decisions/s** on all cores", human(e.PerSecond))
+				if best != nil && !strings.HasPrefix(e.Name, "opa") {
+					result += fmt.Sprintf("; **%.0fx** faster than %s at p99", float64(best.LatencyNS.P99)/float64(max(e.LatencyNS.P99, 1)), best.Name)
+				}
+				l := e.LatencyNS
+				row(fmt.Sprintf("Policy decision, %d rules: %s", pl.Rules, e.Name), result,
+					fmt.Sprintf("%s / **%s** / %s", micros(l.P50), micros(l.P99), micros(l.P999)))
+			}
 		case r.Revocation != nil:
 			rv := r.Revocation
 			result := fmt.Sprintf("**all %d by %s** at p99, %d of %d reports missing", rv.Verifiers, ms(rv.FleetUS.P99), rv.Missing, rv.Expected)
@@ -124,6 +143,9 @@ func reportCmd(args []string) error {
 	fmt.Printf("%d results into %s\n", len(results), *readme)
 	return nil
 }
+
+// micros formats nanoseconds as microseconds.
+func micros(ns int64) string { return fmt.Sprintf("%.2f µs", float64(ns)/1000) }
 
 func ms(us int64) string {
 	if us >= 1_000_000 {
