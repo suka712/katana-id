@@ -92,11 +92,25 @@ a warning means "look", not "revert": rerun the job before acting on it.
   minutes apart have p99s of 0.23 ms and 123 ms. Later runs record the send
   lag separately: a high send lag means the generator itself fell behind.
 
+- **Revocations reach 50 verifiers in single-digit milliseconds** (Dec 18):
+  at 100 revocations a second, each verifier refused a revoked token within
+  6.3 ms at p99, and all 50 within 8.9 ms, against a 250 ms target. No refusal
+  went missing at any rate, from 50,000 to 500,000 per run. At 5,000/s
+  the slowest verifier per revocation reached 98 ms at p99: the fleet, NATS and
+  the sender share the Mac's 8 cores, so that tail is the machine filling up.
+- **Faster at 1,000/s than at 100/s** (p50 0.63 ms against 3.0 ms per
+  verifier), repeatably. Not yet explained; a guess, not a finding: at 100/s
+  every message wakes 50 idle processes, and macOS takes time to wake them.
+  Worth a look on Linux before the headline run.
+
 ## Results
 
 <!-- results:start -->
 | Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
 |---|---|---|---|---|---|---|
+| 2026-12-18 18:04 | dev-only | Apple M2, 8 cores | Revocation reach: 5k revocations at 1000/s to 50 verifiers (per verifier) | **all 50 by 7.48 ms** at p99, 0 of 250000 reports missing | 0.63 ms / **3.69 ms** / 6.11 ms | `e348e91dba50` |
+| 2026-12-18 18:04 | dev-only | Apple M2, 8 cores | Revocation reach: 10k revocations at 5000/s to 50 verifiers (per verifier) | **all 50 by 97.79 ms** at p99, 0 of 500000 reports missing | 1.94 ms / **8.57 ms** / 44.51 ms | `aebdb1ef8ea4` |
+| 2026-12-18 18:03 | dev-only | Apple M2, 8 cores | Revocation reach: 1k revocations at 100/s to 50 verifiers (per verifier) | **all 50 by 8.87 ms** at p99, 0 of 50000 reports missing | 3.02 ms / **6.27 ms** / 8.96 ms | `aebdb1ef8ea4` |
 | 2026-12-18 05:33 | dev-only | Apple M2, 8 cores | Verify over HTTP at 150k req/s for 1m0s | overloaded: 41k req/s of 150k asked, 5 failed | 24.8 s / **66.6 s** / 67.1 s | `df66b8f438a0` |
 | 2026-12-18 05:29 | dev-only | Apple M2, 8 cores | Verify over HTTP at 100k req/s for 1m0s | overloaded: 40k req/s of 100k asked, 0 failed | 27.5 s / **66.6 s** / 67.0 s | `df66b8f438a0` |
 | 2026-12-18 05:26 | dev-only | Apple M2, 8 cores | Verify over HTTP at 50k req/s for 1m0s | overloaded: 44k req/s of 50k asked, 1 failed | 8.2 s / **10.0 s** / 10.1 s | `df66b8f438a0` |
