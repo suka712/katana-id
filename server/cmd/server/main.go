@@ -15,6 +15,7 @@ import (
 
 	"gitlab.com/nauri/katana-id/server/internal/config"
 	"gitlab.com/nauri/katana-id/server/internal/db"
+	"gitlab.com/nauri/katana-id/server/internal/features/apikeys"
 	"gitlab.com/nauri/katana-id/server/internal/features/auth"
 	"gitlab.com/nauri/katana-id/server/internal/features/health"
 	"gitlab.com/nauri/katana-id/server/internal/features/normalize"
@@ -40,6 +41,7 @@ func main() {
 
 	email := resend.NewClient(env.ResendAPIKey)
 	auth := auth.NewHandler(queries, email)
+	keys := apikeys.NewHandler(pool, auth.SessionEmail)
 
 	r := chi.NewRouter()
 
@@ -55,7 +57,7 @@ func main() {
 	}
 	r.Group(func(r chi.Router) {
 		r.Use(perIP(60))
-		routes(r, auth, env, perIP)
+		routes(r, auth, keys, env, perIP)
 	})
 
 	port := os.Getenv("PORT")
@@ -65,7 +67,7 @@ func main() {
 	}
 }
 
-func routes(r chi.Router, auth *auth.Handler, env *config.Env, perIP func(int) func(http.Handler) http.Handler) {
+func routes(r chi.Router, auth *auth.Handler, keys *apikeys.Handler, env *config.Env, perIP func(int) func(http.Handler) http.Handler) {
 	r.Route("/auth", func(r chi.Router) {
 		r.With(perIP(5)).Post("/send-otp", auth.SendOTP)
 		r.Post("/verify-otp", auth.VerifyOTP)
@@ -73,9 +75,13 @@ func routes(r chi.Router, auth *auth.Handler, env *config.Env, perIP func(int) f
 		r.Post("/logout", auth.Logout)
 	})
 
-	r.Route("/v1", normalize.NewHandler(normalize.Config{
-		Normalizers:    []normalize.Normalizer{datetime.New()},
-		SessionEmail:   auth.SessionEmail,
-		TrustedProxies: env.TrustedProxies,
-	}).Routes)
+	r.Route("/v1", func(r chi.Router) {
+		r.Route("/api-keys", keys.Routes)
+		normalize.NewHandler(normalize.Config{
+			Normalizers:    []normalize.Normalizer{datetime.New()},
+			SessionEmail:   auth.SessionEmail,
+			LookupKey:      keys.Lookup,
+			TrustedProxies: env.TrustedProxies,
+		}).Routes(r)
+	})
 }

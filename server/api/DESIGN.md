@@ -2,7 +2,7 @@
 
 Status: draft. The contract is in `openapi.yaml`. `datetime` is implemented in `internal/features/normalize`.
 
-Not built yet: API keys (any `Authorization` header gets `unauthorized`), the response cache, metrics, `custom/<slug>` normalizers.
+Not built yet: the API keys page on the site, the response cache, metrics, `custom/<slug>` normalizers.
 
 ## Goals
 
@@ -84,11 +84,15 @@ How it reads unclear input:
 
 ## Errors
 
-RFC 9457 `application/problem+json` with a stable `code`: `invalid_request`, `unknown_normalizer`, `input_too_long`, `unauthorized`, `rate_limited`, `internal`.
+RFC 9457 `application/problem+json` with a stable `code`: `invalid_request`, `unknown_normalizer`, `input_too_long`, `unauthorized`, `rate_limited`, `internal`, and for key management `key_limit_reached`, `not_found`.
 
 ## Auth and versioning
 
 - API keys: `Authorization: Bearer ktn_...`. The dashboard keeps the current email OTP sessions.
+- Keys are 130 random bits. Only a SHA-256 hash and the first 12 characters are stored, so a key is shown once. A plain hash is enough because there is nothing to guess.
+- Keys are managed at `/v1/api-keys` with a session, never with a key, so a leaked key can't make more. Up to 5 active keys per user and 10 created a day.
+- A user's keys share 1,000 inputs a day, counted apart from their session. Use on revoked keys still counts, so replacing a key doesn't reset it. Each key also has its own `daily_limit` column (default 1,000), which can hold one key below that. The 60 requests a minute per IP still apply.
+- A wrong or revoked key is always `unauthorized`, even with a session, so a broken integration fails loudly.
 - The site's playground calls without a key. The server allows a few anonymous calls per IP (start at 3 a day) and then returns `rate_limited`, which the site turns into a sign-in prompt. Signed-in sessions get 500 a day. Batch items count one by one, and rejected requests don't count. Counts are kept in memory, so they reset on restart and aren't shared between instances.
 - Behind a proxy, set `TRUSTED_PROXIES` to the number of proxies that append to `X-Forwarded-For`. Without it every visitor shares the proxy's address, and so its 3 tries.
 - The site already counts tries in the browser, but that is only UI.

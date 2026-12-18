@@ -1,6 +1,8 @@
-package normalize
+package httputil
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 )
@@ -15,17 +17,22 @@ type Problem struct {
 	RequestID string `json:"request_id,omitempty"`
 }
 
-func problem(status int, code, detail string) *Problem {
+func NewProblem(status int, code, detail string) *Problem {
 	return &Problem{Type: "about:blank", Title: http.StatusText(status), Status: status, Code: code, Detail: detail}
 }
 
-func invalid(detail string) *Problem {
-	return problem(http.StatusBadRequest, "invalid_request", detail)
-}
-
-func (p *Problem) write(w http.ResponseWriter, requestID string) {
+func (p *Problem) Write(w http.ResponseWriter, requestID string) {
 	p.RequestID = requestID
 	w.Header().Set("Content-Type", "application/problem+json")
+	if p.Status == http.StatusUnauthorized {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+	}
 	w.WriteHeader(p.Status)
 	json.NewEncoder(w).Encode(p)
+}
+
+func NewRequestID() string {
+	var b [8]byte
+	rand.Read(b[:]) // never fails since Go 1.24
+	return "req_" + hex.EncodeToString(b[:])
 }
