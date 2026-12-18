@@ -35,7 +35,11 @@ aws lightsail update-container-service --service-name katana-api \
 
 ## Deploying
 
-Merge to `main`, wait for the `server-image` job, then run `infra/deploy.sh`. To roll back, pass an older commit: `infra/deploy.sh <sha>`. Migrations run at start-up and are not rolled back.
+Merging to `main` deploys: the pipeline builds the image (`server-image`), then the `deploy` job runs `infra/deploy.sh` for that commit. Deploys run one at a time, oldest first. Lightsail keeps the old version serving until the new one passes `/health`, so a bad build fails the job instead of taking the site down.
+
+The job gets into AWS with GitLab's OIDC token, no stored keys. The role `katana-ci-deploy` trusts only this project's `main` branch and may only read `/katana/DB_URL` and `/katana/RESEND_API_KEY` and deploy Lightsail containers in `ap-southeast-1`. Anyone who can merge to `main` can therefore deploy.
+
+To redeploy or roll back by hand (signed in to AWS), pass a commit: `infra/deploy.sh <sha>`. Migrations run at start-up and are not rolled back.
 
 ## Check after the first deploy
 
