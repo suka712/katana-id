@@ -60,7 +60,34 @@ benchmarks for the change and for its base (`main`, or the previous commit on
 is more than 10% slower (`katana-bench compare`). Shared runners are noisy, so
 a warning means "look", not "revert": rerun the job before acting on it.
 
+## Findings so far (dev-only)
+
+- **The check is not the cost of HTTP verify.** A CPU profile of
+  `katana-verifier` at 30k req/s on the Mac (Dec 18) put the verify handler
+  under 1% of its CPU: 41% went to read/write system calls, 24% to the network
+  poller and 23% to the Go scheduler parking and waking threads. The verifier
+  used about 40 µs of CPU per request. So the HTTP number mostly measures the
+  network stack; the levers are fewer, busier connections or a batch endpoint,
+  not the verifier code. Profile with `katana-verifier -pprof 127.0.0.1:6060`.
+- **One Mac can't load-test itself past about 40k req/s.** The verifier and the
+  load generator share its cores, so the 50k to 150k runs are overloaded: the
+  latency there is queueing. The headline HTTP run needs the generator on its
+  own machine.
+- Runs on the Mac swing with whatever else it is doing: the two 20k runs a few
+  minutes apart have p99s of 0.23 ms and 123 ms. Later runs record the send
+  lag separately: a high send lag means the generator itself fell behind.
+
 ## Results
 
 <!-- results:start -->
+| Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
+|---|---|---|---|---|---|---|
+| 2026-12-18 05:33 | dev-only | Apple M2, 8 cores | Verify over HTTP at 150k req/s for 1m0s | overloaded: 41k req/s of 150k asked, 5 failed | 24.8 s / **66.6 s** / 67.1 s | `df66b8f438a0` |
+| 2026-12-18 05:29 | dev-only | Apple M2, 8 cores | Verify over HTTP at 100k req/s for 1m0s | overloaded: 40k req/s of 100k asked, 0 failed | 27.5 s / **66.6 s** / 67.0 s | `df66b8f438a0` |
+| 2026-12-18 05:26 | dev-only | Apple M2, 8 cores | Verify over HTTP at 50k req/s for 1m0s | overloaded: 44k req/s of 50k asked, 1 failed | 8.2 s / **10.0 s** / 10.1 s | `df66b8f438a0` |
+| 2026-12-18 05:25 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.10 ms / **0.23 ms** / 19.01 ms | `df66b8f438a0` |
+| 2026-12-18 05:21 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.09 ms / **123.26 ms** / 248.19 ms | `ef12bda6c99a` |
+| 2026-12-18 05:20 | dev-only | Apple M2, 8 cores | Cached token checks, in-process | **36.5M checks/s** (median of 10) |  | `ef12bda6c99a` |
+| 2026-12-18 05:20 | dev-only | Apple M2, 8 cores | Cold token checks (signature), in-process | **107k checks/s** (median of 10) |  | `ef12bda6c99a` |
+| 2026-12-18 05:20 | dev-only | Apple M2, 8 cores | Token signing, in-process | **202k tokens/s** (median of 10) |  | `ef12bda6c99a` |
 <!-- results:end -->

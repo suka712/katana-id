@@ -89,9 +89,13 @@ func reportCmd(args []string) error {
 		case r.HTTP != nil:
 			h := r.HTTP
 			l := h.LatencyUS
+			result := fmt.Sprintf("**%s req/s**, %d failed", human(h.Achieved), h.Failed)
+			if h.Achieved < 0.97*float64(h.TargetRate) {
+				// The rate wasn't kept up, so the latency is mostly queueing: say so.
+				result = fmt.Sprintf("overloaded: %s req/s of %s asked, %d failed", human(h.Achieved), human(float64(h.TargetRate)), h.Failed)
+			}
 			row(fmt.Sprintf("Verify over HTTP at %s req/s for %s", human(float64(h.TargetRate)), h.Duration),
-				fmt.Sprintf("**%s req/s**, %d failed", human(h.Achieved), h.Failed),
-				fmt.Sprintf("%s / **%s** / %s", ms(l.P50), ms(l.P99), ms(l.P999)))
+				result, fmt.Sprintf("%s / **%s** / %s", ms(l.P50), ms(l.P99), ms(l.P999)))
 		}
 	}
 
@@ -112,4 +116,9 @@ func reportCmd(args []string) error {
 	return nil
 }
 
-func ms(us int64) string { return fmt.Sprintf("%.2f ms", float64(us)/1000) }
+func ms(us int64) string {
+	if us >= 1_000_000 {
+		return fmt.Sprintf("%.1f s", float64(us)/1e6)
+	}
+	return fmt.Sprintf("%.2f ms", float64(us)/1000)
+}

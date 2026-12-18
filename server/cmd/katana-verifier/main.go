@@ -12,6 +12,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	_ "net/http/pprof" // served only on -pprof
 	"os"
 	"os/signal"
 	"strings"
@@ -27,7 +28,11 @@ func main() {
 	jwks := flag.String("jwks", "", "the issuer's JWKS: an http(s) URL or a file")
 	audience := flag.String("audience", "", "audience to check when a request names none")
 	cacheSize := flag.Int("cache", 1<<20, "checked tokens to remember; negative turns the cache off")
+	pprofAddr := flag.String("pprof", "", "serve Go profiles here, e.g. 127.0.0.1:6060 (off by default)")
 	flag.Parse()
+	if *pprofAddr != "" {
+		go func() { log.Println(http.ListenAndServe(*pprofAddr, nil)) }() // DefaultServeMux: profiles only
+	}
 	if *issuer == "" || *jwks == "" {
 		flag.Usage()
 		os.Exit(2)
