@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "kind": "audit",
+  "date": "2026-12-18T20:45:44Z",
+  "label": "dev-only",
+  "commit": "3d42196f839c",
+  "dirty": false,
+  "machine": {
+    "os": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M2",
+    "cores": 8,
+    "memory_gb": 16,
+    "notes": "4 performance + 4 efficiency cores"
+  },
+  "go": "go1.25.5",
+  "command": "katana-bench audit -clickhouse http://katana:dev-only-local@127.0.0.1:18123/katana_bench -rate 500000 -duration 10m -emitters 4 -note Mac in normal use; ClickHouse 26.11 in Docker Desktop (8 CPUs, 8 GB) on the same Mac, sharing its cores with the emitters, NATS and the ingester",
+  "audit": {
+    "rate": 500000,
+    "duration": "10m0s",
+    "emitters": 4,
+    "clickhouse": "26.11.20.21, local Docker container",
+    "bus": "NATS in its own process, stream on local disk",
+    "sent": 300000000,
+    "dropped": 77152021,
+    "stored": 222847979,
+    "unique": 222847979,
+    "lost": 77152021,
+    "duplicates": 0,
+    "send_seconds": 600.005365,
+    "drain_seconds": 246.370432458,
+    "sent_per_second": 499995.529206643,
+    "stored_per_second": 262929.2411882952,
+    "backlog_peak_bytes": 8589934587,
+    "lag_us": {
+      "p50": 237137760,
+      "p90": 298471600,
+      "p99": 311699040,
+      "p99_9": 313860640,
+      "max": 314867860,
+      "mean": 197717287.69865143
+    },
+    "emit_ns": {
+      "p50": 666,
+      "p90": 1125,
+      "p99": 2375,
+      "p99_9": 60095,
+      "max": 86769663,
+      "mean": 1725.6219700395914
+    },
+    "emit_histogram": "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",
+    "note": "Mac in normal use; ClickHouse 26.11 in Docker Desktop (8 CPUs, 8 GB) on the same Mac, sharing its cores with the emitters, NATS and the ingester"
+  }
+}

@@ -120,7 +120,15 @@ func reportCmd(args []string) error {
 				fmt.Sprintf("**%s events/s**, %d lost, %d duplicated", human(float64(a.Unique)/a.DrainSeconds), a.Lost, a.Duplicates), "–")
 		case r.Audit != nil:
 			a := r.Audit
-			result := fmt.Sprintf("**%s of %s stored**, %d lost, %d duplicated; %s stored/s", human(float64(a.Unique)), human(float64(a.Sent)), a.Lost, a.Duplicates, human(a.StoredPerSecond))
+			// Lost counts every event not stored; those the emitters dropped
+			// when the stream was full were counted as they went. Anything
+			// else missing is unaccounted for: a bug.
+			unaccounted := a.Lost - min(a.Lost, a.Dropped)
+			result := fmt.Sprintf("**%s of %s stored**, %s dropped by emitters (stream full), %d unaccounted, %d duplicated; %s stored/s",
+				human(float64(a.Unique)), human(float64(a.Sent)), human(float64(a.Dropped)), unaccounted, a.Duplicates, human(a.StoredPerSecond))
+			if a.Dropped == 0 {
+				result = fmt.Sprintf("**%s of %s stored**, %d lost, %d duplicated; %s stored/s", human(float64(a.Unique)), human(float64(a.Sent)), a.Lost, a.Duplicates, human(a.StoredPerSecond))
+			}
 			if a.SentPerSecond < 0.97*float64(a.Rate) {
 				result += fmt.Sprintf("; the emitters managed only %s/s", human(a.SentPerSecond))
 			}
