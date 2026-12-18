@@ -118,8 +118,8 @@ a warning means "look", not "revert": rerun the job before acting on it.
   ClickHouse on the same machine** (Dec 19): 150M events, each stored once,
   none lost; the backlog never passed 47 MB, and lag from `Emit` to stored
   stayed at 0.6 s p50, 1.2 s max. At 500k/s it kept up for a minute (30M
-  stored once, 1.9 s p99 lag) but not for ten (below). Drained on its own,
-  the ingester stored 868k/s from a 15M backlog. One 250k/s run was voided:
+  stored once, 1.2 s p99 lag) but not for ten (below). Drained on its own,
+  the ingester stored 737k/s from a 15M backlog. One 250k/s run was voided:
   the Mac slept through 15 minutes of it; reruns are kept awake with
   `caffeinate`.
 - **The audit benchmark caught a silent-loss bug in the first ingester**
@@ -202,6 +202,8 @@ a warning means "look", not "revert": rerun the job before acting on it.
 <!-- results:start -->
 | Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
 |---|---|---|---|---|---|---|
+| 2026-12-18 21:30 | dev-only | Apple M2, 8 cores | Audit ingest alone: a backlog of 15.0M events on NATS, drained into ClickHouse | **737k events/s**, 0 lost, 0 duplicated | – | `92f562c2efba` |
+| 2026-12-18 21:29 | dev-only | Apple M2, 8 cores | Audit ingest: 500k events/s for 1m0s from 4 emitters, through NATS on disk into ClickHouse (lag from Emit to stored) | **30.0M of 30.0M stored**, 0 lost, 0 duplicated; 491k stored/s | 653.05 ms / **1.2 s** / 1.2 s | `92f562c2efba` |
 | 2026-12-18 21:28 | dev-only | Apple M2, 8 cores | Audit ingest: 250k events/s for 10m0s from 4 emitters, through NATS on disk into ClickHouse (lag from Emit to stored) | **150.0M of 150.0M stored**, 0 lost, 0 duplicated; 250k stored/s | 609.25 ms / **1.1 s** / 1.2 s | `cb6d1570baba` |
 | 2026-12-18 20:45 | dev-only | Apple M2, 8 cores | Audit ingest: 500k events/s for 10m0s from 4 emitters, through NATS on disk into ClickHouse (lag from Emit to stored) | **222.8M of 300.0M stored**, 77.2M dropped by emitters (stream full), 0 unaccounted, 0 duplicated; 263k stored/s | 237.1 s / **311.7 s** / 313.9 s | `3d42196f839c` |
 | 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: Katana | **32.2M decisions/s** on all cores; **71x** faster than OPA 1.23.3, Go map input at p50 | 0.17 µs / **0.38 µs** / 0.46 µs | `78f80d00c47b` |
