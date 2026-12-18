@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { GridPulses } from "@/components/landing/GridPulses";
+import { GridLight } from "@/components/landing/GridLight";
 import { Header } from "@/components/landing/Header";
 import { Hero } from "@/components/landing/Hero";
 import { Statement } from "@/components/landing/Statement";
@@ -33,11 +33,11 @@ const LandingPage = () => {
         <Hero onTry={tryDemo} paused={paused} onPause={() => setPaused((p) => !p)} />
         <Statement />
         <TokenDemo focusRef={demoRef} />
-        <Api />
+        <Api paused={paused} />
         <Closing />
       </main>
       <Footer />
-      <GridPulses root={pageRef} paused={paused} />
+      <GridLight root={pageRef} paused={paused} />
     </div>
   );
 };

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import geo from "./verifier.json";
+import { occluders } from "./occluders";
 
 // The hero's verifier box: a rendered still (design/verifier.py) with a live layer drawn over it.
 // The render's camera is orthographic, so a world point maps to the picture by one affine map
@@ -29,6 +30,27 @@ type Streak = { lane: number; head: number; len: number; speed: number; ok: bool
 type Route = { col: number; row: number; t: number; dur: number; out: number; ok: boolean };
 
 export type Tally = { ok: number; refused: number };
+
+// The box's outline in picture pixels: the hull of its corners and valve tips
+const OUTLINE: V[] = (() => {
+  const { L: l, D: d, top } = geo.box;
+  const pts: V[] = [];
+  for (const x of [-l / 2, l / 2]) for (const y of [-d / 2, d / 2]) for (const z of [-0.06, top + 0.03]) pts.push(at(x, y, z));
+  for (const x of P.inX) for (const dz of [-0.17, 0.17]) pts.push(at(x, P.inY, P.z + dz));
+  for (const y of P.outY) for (const dz of [-0.17, 0.17]) pts.push(at(P.outX, y, P.z + dz));
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o: V, a: V, b: V) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower: V[] = [], upper: V[] = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  for (const p of [...pts].reverse()) {
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+})();
 
 const ledIndex = (i: number, j: number) => i * ROWS + j;
 const colOf = (x: number) => Math.max(0, Math.min(COLS - 1, Math.round(x / PITCH + (COLS - 1) / 2)));
@@ -77,6 +99,14 @@ export const VerifierBox = ({
     ro.observe(box);
     const io = new IntersectionObserver(([e]) => (visible = e.isIntersecting));
     io.observe(box);
+    // Let the grid's light pass behind the box
+    const outline = () => {
+      const r = box.getBoundingClientRect();
+      if (r.width < 1) return null;
+      const k = r.width / geo.size[0];
+      return OUTLINE.map(([x, y]) => [r.left + x * k, r.top + y * k] as [number, number]);
+    };
+    occluders.add(outline);
 
     // Points along the lanes, in picture pixels
     const inLane = (k: number, d: number) => at(P.inX[k], P.inY - IN_REACH + d, P.z);
@@ -303,6 +333,7 @@ export const VerifierBox = ({
       const ro2 = new ResizeObserver(paint);
       ro2.observe(box);
       return () => {
+        occluders.delete(outline);
         ro.disconnect();
         ro2.disconnect();
         io.disconnect();
@@ -311,6 +342,7 @@ export const VerifierBox = ({
 
     raf = requestAnimationFrame(frame);
     return () => {
+      occluders.delete(outline);
       cancelAnimationFrame(raf);
       ro.disconnect();
       io.disconnect();
