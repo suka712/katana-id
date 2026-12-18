@@ -89,13 +89,32 @@ func (h *Handler) RevokeToken(w http.ResponseWriter, r *http.Request) {
 
 // Resync applies and publishes again every revocation of the last window,
 // after a restart: the bus may have lost them, and verifiers drop repeats.
+// It waits until the bus has stored them, so a verifier that joins once the
+// server is up can't find the stream still missing some. If the bus is down,
+// the rest go out in the background as soon as it is back.
 func (h *Handler) Resync(ctx context.Context, window time.Duration) (int, error) {
 	rows, err := h.queries.RecentRevocations(ctx, pgtype.Timestamptz{Time: time.Now().Add(-window), Valid: true})
 	if err != nil {
 		return 0, err
 	}
+	busDown := false
 	for _, row := range rows {
-		h.push(fromRow(row))
+		r := fromRow(row)
+		if err := h.verifier.Apply(r); err != nil {
+			log.Printf("agents: apply revocation %s: %v", r.ID, err)
+			continue
+		}
+		if !busDown {
+			pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := h.bus.Publish(pctx, r)
+			cancel()
+			if err == nil {
+				continue
+			}
+			log.Printf("agents: resync: the bus is down (%v); the rest go out in the background", err)
+			busDown = true
+		}
+		h.bus.Send(r)
 	}
 	return len(rows), nil
 }

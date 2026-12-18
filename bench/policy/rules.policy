@@ -1,0 +1,45 @@
+# Rules for four tools an assistant agent uses for its user: calendar, mail,
+# files and payments. The benchmark gives the same rules to Katana's engine
+# and, through policy.ToRego, to OPA.
+
+# Calendar
+allow events.read if resource.owner == user or user in resource.shared_with
+allow events.create, events.update
+  if resource.owner == user
+  and resource.duration <= 4h
+  and "events:write" in scopes
+allow events.delete if resource.owner == user and resource.created_by == agent
+deny events.* if resource.calendar == "board" and not ("board:write" in scopes)
+deny events.create if resource.attendees > 50
+
+# Mail
+allow mail.read if resource.mailbox == user and "mail:read" in scopes
+allow mail.send
+  if resource.from == user
+  and resource.recipient_domain in ["example.com", "example.org"]
+  and resource.recipients <= 20
+  and "mail:send" in scopes
+allow mail.send if resource.from == user and resource.reply == true and "mail:send" in scopes
+deny mail.send if resource.attachments > 0 and resource.recipient_domain != "example.com"
+deny mail.* if agent in ["mailer-untrusted", "scraper-1"]
+
+# Files
+allow files:read if resource.owner == user or resource.visibility == "org"
+allow files:write if resource.owner == user and resource.size <= 104857600 and "files:write" in scopes
+allow files:share if resource.owner == user and resource.share_domain == "example.com"
+allow files:delete if resource.owner == user and resource.trashed == true
+deny files:* if resource.classification == "secret" and not ("secrets:read" in scopes)
+deny files:delete if not (agent in ["assistant", "cleanup-bot"])
+
+# Payments
+allow payments.quote if "payments:read" in scopes
+allow payments.send
+  if resource.payer == user
+  and resource.amount <= 200
+  and resource.currency in ["USD", "EUR", "VND"]
+  and "payments:send" in scopes
+deny payments.send if resource.amount > 1000 or resource.new_payee == true and resource.amount > 50
+deny payments.* if agent == "scraper-1"
+
+# Everywhere
+deny * if resource.locked == true

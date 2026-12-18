@@ -30,26 +30,6 @@ const (
 	benchAud     = "bench"
 )
 
-type RevocationStats struct {
-	Verifiers   int    `json:"verifiers"`
-	Revocations int    `json:"revocations"`
-	Rate        int    `json:"rate"` // revocations per second, fixed (open loop)
-	Bus         string `json:"bus"`
-	// Every (revocation, verifier) pair should report a refusal.
-	Expected   int `json:"expected"`
-	Missing    int `json:"missing"`     // never reported
-	NotRefused int `json:"not_refused"` // reported, but the token still passed
-	// PerVerifierUS: from when a revocation was due to go on the bus until one
-	// verifier refused its token, for every (revocation, verifier) pair.
-	PerVerifierUS LatencySummary `json:"per_verifier_us"`
-	// FleetUS: until the last of the verifiers refused it, per revocation.
-	FleetUS LatencySummary `json:"fleet_us"`
-	// Raw HDR histograms (µs), V2 compressed, base64.
-	PerVerifierHistogram string `json:"per_verifier_histogram"`
-	FleetHistogram       string `json:"fleet_histogram"`
-	Note                 string `json:"note,omitempty"`
-}
-
 // revokeCmd measures how fast a revocation reaches a fleet of verifiers. It
 // runs -verifiers processes, each a Verifier following the revocation bus
 // with every test token already checked and cached, then puts -revocations
@@ -223,7 +203,7 @@ func revokeCmd(args []string) error {
 		return err
 	}
 	res.Revocation = s
-	path, err := res.save(*out)
+	path, err := res.Save(*out)
 	if err != nil {
 		return err
 	}

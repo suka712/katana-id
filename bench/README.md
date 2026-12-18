@@ -20,6 +20,7 @@ instances in one zone: one server, one load generator) are labelled `headline`.
 | Cold token checks | `BenchmarkVerifyCold`: the same with the cache off, so every check verifies the Ed25519 signature | 100k/s on 8 vCPU |
 | Token signing | `BenchmarkIssue`: the issuer's signing step, all cores | (issuance target, 20k/s at p99 under 10 ms, is measured over HTTP later) |
 | Verify over HTTP | `katana-bench http` against `katana-verifier`: a fixed arrival rate (open loop), latency from when each request was due | 150k req/s at p99 under 2 ms |
+| Policy decision | `bench/policy`: the 21 rules in `bench/policy/rules.policy` for four tools, given to Katana's engine and, through `policy.ToRego`, to OPA; the same 10,000 generated inputs; each decision timed alone on one goroutine, then decisions a second with every core busy | p99 under 20 µs, 5x faster than OPA on the same rules |
 | Revocation reach | `katana-bench revoke`: 50 verifier processes follow the revocation bus, each with every test token already checked and cached; 1,000 token revocations go on the bus at a fixed rate; each verifier reports the moment it refuses a revoked token | p99 under 250 ms to 50 verifiers |
 
 The micro benchmarks live in `server/agenttoken/bench_test.go`. Each runs on
@@ -47,6 +48,9 @@ go run ./cmd/katana-bench http -keys /tmp/kb -rate 20000 -duration 60s
 # Revocation reach: NATS inside katana-bench, 50 verifier processes, 1,000 revocations at 100/s
 go build -o /tmp/kb/ ./cmd/katana-bench && /tmp/kb/katana-bench revoke -verifiers 50 -revocations 1000 -rate 100
 
+# Policy decisions, Katana against OPA. A module of its own, so OPA stays out of the server's dependencies
+(cd ../bench/policy && go run . -duration 10s)
+
 # Rebuild the table below
 go run ./cmd/katana-bench report
 ```
@@ -55,6 +59,17 @@ Build the binaries (`go build -o /tmp/kb/ ./cmd/...`) for real runs: `go run`
 works but adds its own compile step to the clock. On one machine the load
 generator and the verifier compete for the same cores, which is one more reason
 Mac runs are `dev-only`. Pass `-note` to record anything unusual about a run.
+
+### How the policy test keeps the comparison fair
+
+Both engines get the same rules: `policy.ToRego` writes OPA's from the same
+file. Before timing, the run checks that every engine decides every input the
+same way, and `go test` in `bench/policy` checks the rules file on 20,000
+inputs and 400 random policies on 200 inputs each (CI runs 2,000). OPA is
+timed twice: given a Go map, which it converts on every call, and given input
+it converted ahead, its fastest path. The speed-up quoted is against the
+fastest. Each decision is timed alone, so its latency includes reading the
+clock twice, a few tens of nanoseconds: that weighs on Katana, not on OPA.
 
 ### What the revocation test times
 
@@ -92,6 +107,21 @@ a warning means "look", not "revert": rerun the job before acting on it.
   minutes apart have p99s of 0.23 ms and 123 ms. Later runs record the send
   lag separately: a high send lag means the generator itself fell behind.
 
+- **Policy decisions take 0.17 µs, 56 to 73 times faster than OPA** (Dec 18):
+  on the same 21 rules and 10,000 inputs, Katana's engine decided in 167 ns
+  at p50 and 375 ns at p99 in both runs, without allocating. OPA 1.23.3 took
+  9 to 12 µs at p50 and 29 to 61 µs at p99. OPA's tail moves from run to run
+  because it allocates on every decision, so its p99 rides on garbage
+  collection; the p50 ratio is the steady one to quote. On all 8 cores:
+  32 to 34 million decisions a second against 150,000 to 340,000.
+- **No decision cache.** The plan had one in front of the policy engine. At
+  under 0.2 µs a decision costs less than hashing its input would, so a cache
+  would only add memory and staleness.
+- **OPA's `not` is not plain negation around a call.** With an attribute
+  missing, OPA treats `not x in [...]` and `not x < 5` as false, because it
+  moves a call's arguments out of the `not` before negating; `not x == y`
+  stays true. The random policies in `bench/policy` caught it; `ToRego`
+  negates only helper rules, which OPA negates as expected.
 - **Revocations reach 50 verifiers in single-digit milliseconds** (Dec 18):
   at 100 revocations a second, each verifier refused a revoked token within
   6.3 ms at p99, and all 50 within 8.9 ms, against a 250 ms target. No refusal
@@ -108,6 +138,12 @@ a warning means "look", not "revert": rerun the job before acting on it.
 <!-- results:start -->
 | Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
 |---|---|---|---|---|---|---|
+| 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: Katana | **32.2M decisions/s** on all cores; **71x** faster than OPA 1.23.3, Go map input at p50 | 0.17 µs / **0.38 µs** / 0.46 µs | `78f80d00c47b` |
+| 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, input converted ahead | **153k decisions/s** on all cores | 12.26 µs / **35.30 µs** / 58.53 µs | `78f80d00c47b` |
+| 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, Go map input | **186k decisions/s** on all cores | 11.88 µs / **28.88 µs** / 65.18 µs | `78f80d00c47b` |
+| 2026-12-18 18:33 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: Katana | **34.3M decisions/s** on all cores; **56x** faster than OPA 1.23.3, input converted ahead at p50 | 0.17 µs / **0.38 µs** / 0.46 µs | `78f80d00c47b` |
+| 2026-12-18 18:33 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, input converted ahead | **343k decisions/s** on all cores | 9.38 µs / **61.05 µs** / 100.35 µs | `78f80d00c47b` |
+| 2026-12-18 18:33 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, Go map input | **145k decisions/s** on all cores | 21.58 µs / **52.90 µs** / 103.81 µs | `78f80d00c47b` |
 | 2026-12-18 18:04 | dev-only | Apple M2, 8 cores | Revocation reach: 5k revocations at 1000/s to 50 verifiers (per verifier) | **all 50 by 7.48 ms** at p99, 0 of 250000 reports missing | 0.63 ms / **3.69 ms** / 6.11 ms | `e348e91dba50` |
 | 2026-12-18 18:04 | dev-only | Apple M2, 8 cores | Revocation reach: 10k revocations at 5000/s to 50 verifiers (per verifier) | **all 50 by 97.79 ms** at p99, 0 of 500000 reports missing | 1.94 ms / **8.57 ms** / 44.51 ms | `aebdb1ef8ea4` |
 | 2026-12-18 18:03 | dev-only | Apple M2, 8 cores | Revocation reach: 1k revocations at 100/s to 50 verifiers (per verifier) | **all 50 by 8.87 ms** at p99, 0 of 50000 reports missing | 3.02 ms / **6.27 ms** / 8.96 ms | `aebdb1ef8ea4` |
