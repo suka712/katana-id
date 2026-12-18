@@ -92,13 +92,13 @@ func reportCmd(args []string) error {
 			pl := r.Policy
 			var best *benchfmt.EngineStats // OPA at its fastest: the baseline to beat
 			for i, e := range pl.Engines {
-				if strings.HasPrefix(e.Name, "opa") && (best == nil || e.LatencyNS.P99 < best.LatencyNS.P99) {
+				if strings.HasPrefix(e.Name, "OPA") && (best == nil || e.LatencyNS.P99 < best.LatencyNS.P99) {
 					best = &pl.Engines[i]
 				}
 			}
 			for _, e := range pl.Engines {
 				result := fmt.Sprintf("**%s decisions/s** on all cores", human(e.PerSecond))
-				if best != nil && !strings.HasPrefix(e.Name, "opa") {
+				if best != nil && !strings.HasPrefix(e.Name, "OPA") {
 					result += fmt.Sprintf("; **%.0fx** faster than %s at p99", float64(best.LatencyNS.P99)/float64(max(e.LatencyNS.P99, 1)), best.Name)
 				}
 				l := e.LatencyNS

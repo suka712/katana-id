@@ -138,10 +138,10 @@ a warning means "look", not "revert": rerun the job before acting on it.
 <!-- results:start -->
 | Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
 |---|---|---|---|---|---|---|
-| 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: Katana | **32.2M decisions/s** on all cores | 0.17 µs / **0.38 µs** / 0.46 µs | `78f80d00c47b` |
+| 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: Katana | **32.2M decisions/s** on all cores; **77x** faster than OPA 1.23.3, Go map input at p99 | 0.17 µs / **0.38 µs** / 0.46 µs | `78f80d00c47b` |
 | 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, input converted ahead | **153k decisions/s** on all cores | 12.26 µs / **35.30 µs** / 58.53 µs | `78f80d00c47b` |
 | 2026-12-18 18:34 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, Go map input | **186k decisions/s** on all cores | 11.88 µs / **28.88 µs** / 65.18 µs | `78f80d00c47b` |
-| 2026-12-18 18:33 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: Katana | **34.3M decisions/s** on all cores | 0.17 µs / **0.38 µs** / 0.46 µs | `78f80d00c47b` |
+| 2026-12-18 18:33 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: Katana | **34.3M decisions/s** on all cores; **141x** faster than OPA 1.23.3, Go map input at p99 | 0.17 µs / **0.38 µs** / 0.46 µs | `78f80d00c47b` |
 | 2026-12-18 18:33 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, input converted ahead | **343k decisions/s** on all cores | 9.38 µs / **61.05 µs** / 100.35 µs | `78f80d00c47b` |
 | 2026-12-18 18:33 | dev-only | Apple M2, 8 cores | Policy decision, 21 rules: OPA 1.23.3, Go map input | **145k decisions/s** on all cores | 21.58 µs / **52.90 µs** / 103.81 µs | `78f80d00c47b` |
 | 2026-12-18 18:04 | dev-only | Apple M2, 8 cores | Revocation reach: 5k revocations at 1000/s to 50 verifiers (per verifier) | **all 50 by 7.48 ms** at p99, 0 of 250000 reports missing | 0.63 ms / **3.69 ms** / 6.11 ms | `e348e91dba50` |
