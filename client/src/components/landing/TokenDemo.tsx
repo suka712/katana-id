@@ -102,13 +102,13 @@ export const TokenDemo = ({ focusRef }: { focusRef: RefObject<HTMLButtonElement 
                   aria-pressed={i === pick}
                   className={cn(
                     "flex min-h-14 w-full flex-col justify-center border-b border-l-[3px] border-b-rule px-5 py-3 text-left text-[0.95rem] transition-colors sm:px-8 lg:min-h-[76px]",
-                    i === pick ? "border-l-signal bg-ink text-paper" : "border-l-transparent text-ink hover:bg-panel",
+                    i === pick ? "border-l-signal bg-panel text-ink" : "border-l-transparent text-ink hover:bg-panel",
                   )}
                 >
                   <span>
                     {task.agent} {task.doing}
                   </span>
-                  <span className={cn("tag mt-1", i === pick ? "text-paper/60" : "text-soft")}>
+                  <span className={cn("tag mt-1", "text-soft")}>
                     {task.aud} {"// "} {task.scope}
                   </span>
                 </button>
