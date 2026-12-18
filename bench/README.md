@@ -1,0 +1,93 @@
+# KatanaID benchmarks
+
+A number counts only if anyone can rerun it and get close. Every run here
+writes a dated result file to `results/`, with the date, git commit, machine,
+Go version, the exact command and the raw data (every run's ns/op, or the raw
+HDR latency histogram). The table below is built from those files by
+`katana-bench report`; don't edit it by hand.
+
+**Labels.** `dev-only` results come from a developer machine (an M2 Mac with 4
+performance and 4 efficiency cores, sharing the machine with everything else
+open on it). They show direction, not capacity, and are never quoted as
+headline numbers. Only runs on the reference machines (two 8-vCPU AWS compute
+instances in one zone: one server, one load generator) are labelled `headline`.
+
+## What is measured
+
+| Test | How | Target (to test against, not a claim) |
+|---|---|---|
+| Cached token checks | `BenchmarkVerifyCached`: 10,000 tokens already checked once, all cores checking at once | 5M/s on 8 vCPU |
+| Cold token checks | `BenchmarkVerifyCold`: the same with the cache off, so every check verifies the Ed25519 signature | 100k/s on 8 vCPU |
+| Token signing | `BenchmarkIssue`: the issuer's signing step, all cores | (issuance target, 20k/s at p99 under 10 ms, is measured over HTTP later) |
+| Verify over HTTP | `katana-bench http` against `katana-verifier`: a fixed arrival rate (open loop), latency from when each request was due | 150k req/s at p99 under 2 ms |
+
+The micro benchmarks live in `server/agenttoken/bench_test.go`. Each runs on
+every core (`b.RunParallel`), 10 times; the table shows the median. ns/op is
+wall time per check with all cores busy, so 1e9 / ns/op is the machine's throughput.
+
+The load generator is open loop: it sends at the set rate whatever the server
+does, and measures each request from the moment it was due, not the moment it
+went out. A server that stalls shows up as latency instead of as fewer
+requests (no coordinated omission).
+
+## Running
+
+From `server/`:
+
+```sh
+# Micro benchmarks: 10 runs each, median recorded
+go run ./cmd/katana-bench micro
+
+# Verify over HTTP: a throwaway key, a verifier that trusts it, then load
+go run ./cmd/katana-bench keys -dir /tmp/kb
+go run ./cmd/katana-verifier -issuer https://bench.katana.local -jwks /tmp/kb/jwks.json -audience bench &
+go run ./cmd/katana-bench http -keys /tmp/kb -rate 20000 -duration 60s
+
+# Rebuild the table below
+go run ./cmd/katana-bench report
+```
+
+Build the binaries (`go build -o /tmp/kb/ ./cmd/...`) for real runs: `go run`
+works but adds its own compile step to the clock. On one machine the load
+generator and the verifier compete for the same cores, which is one more reason
+Mac runs are `dev-only`. Pass `-note` to record anything unusual about a run.
+
+## CI
+
+On every pipeline that changes `server/`, the `bench` job runs the micro
+benchmarks for the change and for its base (`main`, or the previous commit on
+`main`) back to back on the same runner, and fails as a warning if any median
+is more than 10% slower (`katana-bench compare`). Shared runners are noisy, so
+a warning means "look", not "revert": rerun the job before acting on it.
+
+## Findings so far (dev-only)
+
+- **The check is not the cost of HTTP verify.** A CPU profile of
+  `katana-verifier` at 30k req/s on the Mac (Dec 18) put the verify handler
+  under 1% of its CPU: 41% went to read/write system calls, 24% to the network
+  poller and 23% to the Go scheduler parking and waking threads. The verifier
+  used about 40 µs of CPU per request. So the HTTP number mostly measures the
+  network stack; the levers are fewer, busier connections or a batch endpoint,
+  not the verifier code. Profile with `katana-verifier -pprof 127.0.0.1:6060`.
+- **One Mac can't load-test itself past about 40k req/s.** The verifier and the
+  load generator share its cores, so the 50k to 150k runs are overloaded: the
+  latency there is queueing. The headline HTTP run needs the generator on its
+  own machine.
+- Runs on the Mac swing with whatever else it is doing: the two 20k runs a few
+  minutes apart have p99s of 0.23 ms and 123 ms. Later runs record the send
+  lag separately: a high send lag means the generator itself fell behind.
+
+## Results
+
+<!-- results:start -->
+| Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
+|---|---|---|---|---|---|---|
+| 2026-12-18 05:33 | dev-only | Apple M2, 8 cores | Verify over HTTP at 150k req/s for 1m0s | overloaded: 41k req/s of 150k asked, 5 failed | 24.8 s / **66.6 s** / 67.1 s | `df66b8f438a0` |
+| 2026-12-18 05:29 | dev-only | Apple M2, 8 cores | Verify over HTTP at 100k req/s for 1m0s | overloaded: 40k req/s of 100k asked, 0 failed | 27.5 s / **66.6 s** / 67.0 s | `df66b8f438a0` |
+| 2026-12-18 05:26 | dev-only | Apple M2, 8 cores | Verify over HTTP at 50k req/s for 1m0s | overloaded: 44k req/s of 50k asked, 1 failed | 8.2 s / **10.0 s** / 10.1 s | `df66b8f438a0` |
+| 2026-12-18 05:25 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.10 ms / **0.23 ms** / 19.01 ms | `df66b8f438a0` |
+| 2026-12-18 05:21 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.09 ms / **123.26 ms** / 248.19 ms | `ef12bda6c99a` |
+| 2026-12-18 05:20 | dev-only | Apple M2, 8 cores | Cached token checks, in-process | **36.5M checks/s** (median of 10) |  | `ef12bda6c99a` |
+| 2026-12-18 05:20 | dev-only | Apple M2, 8 cores | Cold token checks (signature), in-process | **107k checks/s** (median of 10) |  | `ef12bda6c99a` |
+| 2026-12-18 05:20 | dev-only | Apple M2, 8 cores | Token signing, in-process | **202k tokens/s** (median of 10) |  | `ef12bda6c99a` |
+<!-- results:end -->

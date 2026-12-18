@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "kind": "micro",
+  "date": "2026-12-18T05:20:37Z",
+  "label": "dev-only",
+  "commit": "ef12bda6c99a",
+  "dirty": false,
+  "machine": {
+    "os": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M2",
+    "cores": 8,
+    "memory_gb": 16,
+    "notes": "4 performance + 4 efficiency cores"
+  },
+  "go": "go1.25.5",
+  "command": "katana-bench micro  (runs: go test -run ^$ -bench ^Benchmark(VerifyCached|VerifyCold|Issue)$ -benchmem -count 10 -benchtime 1s ./agenttoken, in server/)",
+  "micro": [
+    {
+      "name": "VerifyCached",
+      "procs": 8,
+      "runs": 10,
+      "ns_per_op": [
+        27.3,
+        27.3,
+        27.2,
+        29.29,
+        28.75,
+        28.14,
+        28.67,
+        27.48,
+        27.29,
+        26.94
+      ],
+      "median_ns_per_op": 27.39,
+      "per_second": 36509675.06389193,
+      "allocs_per_op": 0
+    },
+    {
+      "name": "VerifyCold",
+      "procs": 8,
+      "runs": 10,
+      "ns_per_op": [
+        10475,
+        9758,
+        8905,
+        9281,
+        9173,
+        8832,
+        9306,
+        10082,
+        9450,
+        9448
+      ],
+      "median_ns_per_op": 9377,
+      "per_second": 106643.91596459421,
+      "allocs_per_op": 27
+    },
+    {
+      "name": "Issue",
+      "procs": 8,
+      "runs": 10,
+      "ns_per_op": [
+        5029,
+        5621,
+        4728,
+        4893,
+        5912,
+        5099,
+        4884,
+        5237,
+        4567,
+        4590
+      ],
+      "median_ns_per_op": 4961,
+      "per_second": 201572.26365652087,
+      "allocs_per_op": 10
+    }
+  ]
+}

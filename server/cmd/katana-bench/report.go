@@ -1,0 +1,124 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+const (
+	tableStart = "<!-- results:start -->"
+	tableEnd   = "<!-- results:end -->"
+)
+
+var benchNames = map[string]string{
+	"VerifyCached": "Cached token checks, in-process",
+	"VerifyCold":   "Cold token checks (signature), in-process",
+	"Issue":        "Token signing, in-process",
+}
+
+// reportCmd rebuilds the results table in bench/README.md from the result files.
+func reportCmd(args []string) error {
+	fs := flag.NewFlagSet("report", flag.ExitOnError)
+	dir := fs.String("results", "", "results directory (default <repo>/bench/results)")
+	readme := fs.String("readme", "", "file with the table markers (default <repo>/bench/README.md)")
+	fs.Parse(args)
+	root, err := repoRoot()
+	if err != nil {
+		return err
+	}
+	if *dir == "" {
+		*dir = filepath.Join(root, "bench", "results")
+	}
+	if *readme == "" {
+		*readme = filepath.Join(root, "bench", "README.md")
+	}
+
+	files, err := filepath.Glob(filepath.Join(*dir, "*.json"))
+	if err != nil {
+		return err
+	}
+	var results []Result
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+		var r Result
+		if err := json.Unmarshal(data, &r); err != nil {
+			return fmt.Errorf("%s: %w", f, err)
+		}
+		results = append(results, r)
+	}
+	slices.SortFunc(results, func(a, b Result) int { return b.Date.Compare(a.Date) }) // newest first
+
+	var t strings.Builder
+	t.WriteString("| Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |\n")
+	t.WriteString("|---|---|---|---|---|---|---|\n")
+	for _, r := range results {
+		mach := r.Machine.CPU
+		if r.Machine.Instance != "" {
+			mach = r.Machine.Instance + " " + r.Machine.Region
+		}
+		mach = fmt.Sprintf("%s, %d cores", mach, r.Machine.Cores)
+		commit := r.Commit
+		if r.Dirty {
+			commit += " (modified)"
+		}
+		row := func(test, result, latency string) {
+			fmt.Fprintf(&t, "| %s | %s | %s | %s | %s | %s | `%s` |\n", r.Date.Format("2006-01-02 15:04"), r.Label, mach, test, result, latency, commit)
+		}
+		switch {
+		case r.Kind == "micro":
+			for _, m := range r.Micro {
+				name := benchNames[m.Name]
+				if name == "" {
+					name = m.Name
+				}
+				unit := "checks/s"
+				if m.Name == "Issue" {
+					unit = "tokens/s"
+				}
+				row(name, fmt.Sprintf("**%s %s** (median of %d)", human(m.PerSecond), unit, m.Runs), "")
+			}
+		case r.HTTP != nil:
+			h := r.HTTP
+			l := h.LatencyUS
+			result := fmt.Sprintf("**%s req/s**, %d failed", human(h.Achieved), h.Failed)
+			if h.Achieved < 0.97*float64(h.TargetRate) {
+				// The rate wasn't kept up, so the latency is mostly queueing: say so.
+				result = fmt.Sprintf("overloaded: %s req/s of %s asked, %d failed", human(h.Achieved), human(float64(h.TargetRate)), h.Failed)
+			}
+			row(fmt.Sprintf("Verify over HTTP at %s req/s for %s", human(float64(h.TargetRate)), h.Duration),
+				result, fmt.Sprintf("%s / **%s** / %s", ms(l.P50), ms(l.P99), ms(l.P999)))
+		}
+	}
+
+	data, err := os.ReadFile(*readme)
+	if err != nil {
+		return err
+	}
+	doc := string(data)
+	i, j := strings.Index(doc, tableStart), strings.Index(doc, tableEnd)
+	if i < 0 || j < i {
+		return errors.New("the README has no results markers")
+	}
+	doc = doc[:i+len(tableStart)] + "\n" + t.String() + doc[j:]
+	if err := os.WriteFile(*readme, []byte(doc), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("%d results into %s\n", len(results), *readme)
+	return nil
+}
+
+func ms(us int64) string {
+	if us >= 1_000_000 {
+		return fmt.Sprintf("%.1f s", float64(us)/1e6)
+	}
+	return fmt.Sprintf("%.2f ms", float64(us)/1000)
+}

@@ -35,3 +35,4 @@ server/uploads/
 
 # OS
 .DS_Store
+bench/ci/

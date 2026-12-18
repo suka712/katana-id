@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "kind": "http-verify",
+  "date": "2026-12-18T05:25:14Z",
+  "label": "dev-only",
+  "commit": "df66b8f438a0",
+  "dirty": false,
+  "machine": {
+    "os": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M2",
+    "cores": 8,
+    "memory_gb": 16,
+    "notes": "4 performance + 4 efficiency cores"
+  },
+  "go": "go1.25.5",
+  "command": "katana-bench http -keys /private/tmp/claude-501/s/722374518734/scratchpad/kb/keys -rate 20000 -duration 60s -warmup 10s -note verifier and load generator on the same Mac, both at nice 5; 1024 workers",
+  "http": {
+    "url": "http://127.0.0.1:8090/v1/verify",
+    "target_rate": 20000,
+    "duration": "1m0s",
+    "warmup": "10s",
+    "tokens": 10000,
+    "workers": 1024,
+    "sent": 1200000,
+    "ok": 1200000,
+    "failed": 0,
+    "achieved_rate": 19999.80516856465,
+    "latency_us": {
+      "p50": 98,
+      "p90": 153,
+      "p99": 235,
+      "p99_9": 19007,
+      "max": 62783,
+      "mean": 150.71207000000012
+    },
+    "send_lag_us": {
+      "p50": 35,
+      "p90": 74,
+      "p99": 99,
+      "p99_9": 6063,
+      "max": 22447,
+      "mean": 53.730120833333324
+    },
+    "service_us": {
+      "p50": 61,
+      "p90": 92,
+      "p99": 166,
+      "p99_9": 13463,
+      "max": 59935,
+      "mean": 96.5059916666665
+    },
+    "statuses": {
+      "200": 1200000
+    },
+    "histogram": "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",
+    "note": "verifier and load generator on the same Mac, both at nice 5; 1024 workers"
+  }
+}
