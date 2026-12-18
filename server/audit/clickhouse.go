@@ -109,11 +109,13 @@ func (c *ClickHouse) insert(ctx context.Context, sql, token string, rows []byte)
 // "what have agents done for this user lately?". stream_id and stream_seq say
 // which batch of which stream a row came from, which is how an ingester
 // finds where it left off. Rows older than the TTL are dropped, even on
-// insert.
+// insert. Columns use LZ4, ClickHouse's default, not ZSTD: under sustained
+// ingest the CPU of inserts and background merges is what runs out, not
+// disk.
 const Table = "audit_events"
 
 const createTable = `CREATE TABLE IF NOT EXISTS ` + Table + ` (
-	time        DateTime64(6, 'UTC') CODEC(Delta, ZSTD(1)),
+	time        DateTime64(6, 'UTC') CODEC(Delta, LZ4),
 	kind        Enum8('issue' = 1, 'verify' = 2, 'decide' = 3, 'revoke' = 4),
 	outcome     LowCardinality(String),
 	user_id     String,
@@ -121,13 +123,13 @@ const createTable = `CREATE TABLE IF NOT EXISTS ` + Table + ` (
 	audience    LowCardinality(String),
 	action      LowCardinality(String),
 	rule        LowCardinality(String),
-	task        String CODEC(ZSTD(1)),
-	token_id    String CODEC(ZSTD(1)),
+	task        String,
+	token_id    String,
 	node        LowCardinality(String),
-	seq         UInt64 CODEC(Delta, ZSTD(1)),
-	stream_id   UInt64 CODEC(ZSTD(1)),
-	stream_seq  UInt64 CODEC(Delta, ZSTD(1)),
-	ingested    DateTime64(6, 'UTC') DEFAULT now64(6) CODEC(Delta, ZSTD(1)),
+	seq         UInt64 CODEC(Delta, LZ4),
+	stream_id   UInt64,
+	stream_seq  UInt64 CODEC(Delta, LZ4),
+	ingested    DateTime64(6, 'UTC') DEFAULT now64(6) CODEC(Delta, LZ4),
 	INDEX stream_seq_range stream_seq TYPE minmax GRANULARITY 1
 ) ENGINE = MergeTree
 PARTITION BY toYYYYMM(time)

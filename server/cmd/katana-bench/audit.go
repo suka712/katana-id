@@ -235,7 +235,22 @@ func auditCmd(args []string) error {
 	stopWatch()
 	s.BacklogPeakBytes = peak.Load()
 
-	row, err := ch.Query(ctx, `SELECT count(), uniqExact(node, seq),
+	// Distinct events, counted in slices: one exact count over hundreds of
+	// millions of (node, seq) pairs needs more memory than a laptop's
+	// ClickHouse has.
+	const slices = 32
+	for i := range slices {
+		got, err := ch.Query(ctx, fmt.Sprintf("SELECT uniqExact(node, seq) FROM %s%s AND seq %% %d = %d", audit.Table, where, slices, i))
+		if err != nil {
+			return err
+		}
+		n, err := strconv.ParseUint(got, 10, 64)
+		if err != nil {
+			return fmt.Errorf("unexpected answer from ClickHouse: %q", got)
+		}
+		s.Unique += n
+	}
+	row, err := ch.Query(ctx, `SELECT count(), 0,
 		quantilesTDigest(0.5, 0.9, 0.99, 0.999)(toUnixTimestamp64Micro(ingested) - toUnixTimestamp64Micro(time)),
 		max(toUnixTimestamp64Micro(ingested) - toUnixTimestamp64Micro(time)),
 		avg(toUnixTimestamp64Micro(ingested) - toUnixTimestamp64Micro(time)),
@@ -249,7 +264,6 @@ func auditCmd(args []string) error {
 		return fmt.Errorf("unexpected answer from ClickHouse: %q", row)
 	}
 	s.Stored, _ = strconv.ParseUint(f[0], 10, 64)
-	s.Unique, _ = strconv.ParseUint(f[1], 10, 64)
 	var q []float64
 	json.Unmarshal([]byte(f[2]), &q)
 	if len(q) == 4 {

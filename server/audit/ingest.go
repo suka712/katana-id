@@ -19,8 +19,9 @@ import (
 
 // IngesterOptions configure an Ingester.
 type IngesterOptions struct {
-	// FlushRows is how many events go into one insert. Default 200,000:
-	// ClickHouse prefers few large inserts to many small ones.
+	// FlushRows is how many events go into one insert. Default 500,000:
+	// ClickHouse prefers few large inserts to many small ones, and every
+	// insert is a part it later merges.
 	FlushRows int
 	// FlushEvery bounds how long an event waits for its insert. Default 1 s.
 	FlushEvery time.Duration
@@ -80,7 +81,7 @@ type Ingester struct {
 // learns which batches the stream still holds are already in ClickHouse.
 func NewIngester(ctx context.Context, js jetstream.JetStream, ch *ClickHouse, o IngesterOptions, so StreamOptions) (*Ingester, error) {
 	if o.FlushRows == 0 {
-		o.FlushRows = 200_000
+		o.FlushRows = 500_000
 	}
 	if o.FlushEvery == 0 {
 		o.FlushEvery = time.Second
@@ -262,7 +263,7 @@ func (in *Ingester) take(c *chunk, msg jetstream.Msg) *chunk {
 	in.mu.Unlock()
 
 	if c == nil {
-		c = &chunk{rows: make([]byte, 0, 32<<20), started: time.Now()}
+		c = &chunk{rows: make([]byte, 0, 64<<20), started: time.Now()}
 	}
 	c.seqs = append(c.seqs, seq)
 	c.msgs = append(c.msgs, msg)
