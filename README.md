@@ -3,64 +3,85 @@
 </p>
 
 <h1 align="center">KatanaID</h1>
-<p align="center">Messy text in. Clean JSON out.</p>
+<p align="center">Scoped, short-lived tokens for AI agents acting for people, checked by every tool they call.</p>
 
 <p align="center">
   <a href="https://katanaid.com">katanaid.com</a> ·
-  <a href="https://docs.katanaid.com">Docs</a>
+  <a href="server/api/AGENTS.md">API guide</a> ·
+  <a href="bench/README.md">Benchmarks</a>
 </p>
 
 ---
 
-KatanaID is a normalization API for Vietnamese and English text. You send a string the way a person typed it and get back structured JSON you can store, compare and query.
+When an AI agent books a meeting or sends an email for someone, the tool on
+the other end should know three things: which agent this is, who it acts for,
+and what it may do right now. KatanaID answers all three with a token that
+lasts five minutes, and lets the person take it back at once.
 
-The first preset is dates and times: "thứ 2 tuần sau lúc 3h chiều" or "next Fri 3pm" resolved against a reference time and time zone.
+## How it works
 
-> Status: the API is being built. The site's playground runs on sample responses until the server side is ready.
+1. **A person grants an agent** a set of scopes on named tools, for up to 90
+   days. The agent never holds the person's own credentials.
+2. **For each task the agent trades the grant for a token** (OAuth token
+   exchange, RFC 8693): a signed JWT naming the agent, the person, the tool,
+   the scopes and the task, valid for five minutes.
+3. **The tool checks the token** without calling KatanaID: in-process with
+   the Go library, or over HTTP through `katana-verifier` running beside it.
+4. **A policy decides each action.** Rules such as "meetings of two hours at
+   most" are written in a small language and compiled once.
+5. **Revoking is pushed to every verifier** over a NATS bus: one token, a
+   grant, one agent, or all of a person's agents.
+6. **Every decision is recorded** in an audit log in ClickHouse.
 
-## Presets
+The calls are in [`server/api/AGENTS.md`](server/api/AGENTS.md).
 
-| Preset | Example input | Output | Status |
-|---|---|---|---|
-| `datetime` | `15h30 thứ 6` | `2026-12-18T15:30:00+07:00` | First |
-| `address_vn` | `12 Nguyễn Huệ, P. Bến Nghé, Q.1` | street, ward, province (post-2025 provinces) | Planned |
-| `phone` | `0912 345 678` | `+84912345678` | Planned |
-| `money` | `5 triệu rưỡi` | `5500000` VND | Planned |
-| `entity` | `vinamilk jsc` | one company record | Planned |
+> Status: early, and built in the open. The API is live on AWS; there is no
+> console yet, so grants are created over the API. The earlier datetime
+> normalization endpoint is still served but no longer developed.
 
-## API
+## Measured so far
 
-Every preset shares one request and response shape:
+On a laptop, so labelled dev-only; the headline runs will be on AWS. Each
+finding, with how it was measured, is in [`bench/README.md`](bench/README.md).
 
-```bash
-curl https://api.katanaid.com/v1/normalize/datetime \
-  -H "Authorization: Bearer $KATANA_KEY" \
-  -d '{"input": "15h30 thứ 6", "context": {"timezone": "Asia/Ho_Chi_Minh"}}'
-```
+- Policy decisions: 0.17 µs at p50, 56 to 73 times faster than OPA on the
+  same rules.
+- Audit pipeline: 250,000 events a second for 10 minutes, each stored once,
+  none lost.
+- Recording an audit event: 74 ns, without allocating.
 
-The contract is in [`server/api/openapi.yaml`](server/api/openapi.yaml) and the reasoning behind it in [`server/api/DESIGN.md`](server/api/DESIGN.md).
+## Repository
 
-## Tech Stack
+| Path | What |
+|---|---|
+| `server/agenttoken` | Issuing and checking agent tokens, keys, revocation |
+| `server/policy` | The policy language and its compiler |
+| `server/audit` | Audit events: emitter, NATS stream, ClickHouse ingester |
+| `server/revbus` | The revocation bus |
+| `server/cmd/server` | The API |
+| `server/cmd/katana-verifier` | Token checks over HTTP, beside a tool |
+| `server/cmd/katana-audit` | Moves audit events into ClickHouse |
+| `server/cmd/katana-bench` | Load generators for the benchmarks |
+| `bench/` | Benchmark instructions and every result |
+| `infra/` | Deploying the API to AWS |
+| `client/` | The site |
 
-- **Frontend:** React, TypeScript, Vite, Tailwind CSS, TanStack Query
-- **Backend:** Go, chi
-- **Database:** PostgreSQL
-
-## Development & Contribution
+## Development
 
 We're open to contributions — reach out via khiem@sukaseven.com or tran3ah@mail.uc.edu to get involved.
 
 ### Prerequisites
 
 - Node.js 24+
-- Go 1.25+
+- Go 1.27+
 - PostgreSQL
+- Optional: NATS (the API embeds one when `NATS_URL` is empty) and ClickHouse (for the audit log)
 
 ### Backend
 
 ```bash
 cd server
-cp .env.example .env  # configure DB_URL, PORT, RESEND_API_KEY, ALLOWED_ORIGINS
+cp .env.example .env  # configure DB_URL, PORT, RESEND_API_KEY, ALLOWED_ORIGINS (ISSUER_URL and NATS_URL are optional)
 go run ./cmd/server
 ```
 
@@ -70,6 +91,9 @@ Tests that need a database are skipped unless `TEST_DB_URL` points at a disposab
 createdb katana_test
 TEST_DB_URL="postgres://localhost:5432/katana_test?sslmode=disable" go test ./...
 ```
+
+The audit ingester's tests also need a disposable ClickHouse database, in
+`TEST_CLICKHOUSE_URL` (for example `http://user:password@127.0.0.1:8123/katana_test`).
 
 ### Frontend
 
