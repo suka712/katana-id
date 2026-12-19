@@ -143,7 +143,11 @@ func reportCmd(args []string) error {
 				// The rate wasn't kept up, so the latency is mostly queueing: say so.
 				result = fmt.Sprintf("overloaded: %s req/s of %s asked, %d failed", human(h.Achieved), human(float64(h.TargetRate)), h.Failed)
 			}
-			row(fmt.Sprintf("Verify over HTTP at %s req/s for %s", human(float64(h.TargetRate)), h.Duration),
+			what := "Verify over HTTP"
+			if r.Kind == "http-issue" {
+				what = "Token issue over HTTP (grant lookup, then signing)"
+			}
+			row(fmt.Sprintf("%s at %s req/s for %s", what, human(float64(h.TargetRate)), h.Duration),
 				result, fmt.Sprintf("%s / **%s** / %s", ms(l.P50), ms(l.P99), ms(l.P999)))
 		}
 	}

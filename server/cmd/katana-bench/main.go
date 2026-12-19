@@ -2,6 +2,7 @@
 //
 //	katana-bench keys    -dir DIR                  make a signing key and its JWKS for a test verifier
 //	katana-bench http    -keys DIR -url URL ...    open-loop load against an HTTP verify endpoint
+//	katana-bench issue   -db URL -url URL ...      open-loop load against the token exchange
 //	katana-bench micro   ...                       run the Go micro benchmarks and record them
 //	katana-bench revoke  -verifiers 50 ...         time a revocation's reach to a fleet of verifiers
 //	katana-bench audit   -clickhouse URL ...       audit events through NATS into ClickHouse: rate, loss, lag
@@ -23,6 +24,7 @@ func main() {
 	cmds := map[string]func([]string) error{
 		"keys":    keysCmd,
 		"http":    httpCmd,
+		"issue":   issueCmd,
 		"micro":   microCmd,
 		"report":  reportCmd,
 		"compare": compareCmd,
@@ -49,7 +51,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: katana-bench keys|http|micro|revoke|audit|report|compare [flags]   (see bench/README.md)")
+	fmt.Fprintln(os.Stderr, "usage: katana-bench keys|http|issue|micro|revoke|audit|report|compare [flags]   (see bench/README.md)")
 	os.Exit(2)
 }
 

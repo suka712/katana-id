@@ -68,7 +68,13 @@ func httpCmd(args []string) error {
 			DisableCompression:  true,
 		},
 	}
-	g := &generator{client: client, url: *url, audience: *audience, auth: auth}
+	var next atomic.Uint64
+	g := &generator{send: func() string {
+		req, _ := http.NewRequest(http.MethodPost, *url, nil)
+		req.Header.Set("Authorization", auth[next.Add(1)%uint64(len(auth))])
+		req.Header.Set("Katana-Audience", *audience)
+		return do(client, req)
+	}}
 
 	if *warmup > 0 {
 		fmt.Printf("warming up for %s at %d req/s\n", *warmup, *rate)
@@ -117,12 +123,10 @@ func httpCmd(args []string) error {
 	return nil
 }
 
+// generator sends requests at a fixed rate; send makes one and returns its
+// status code, or "error".
 type generator struct {
-	client   *http.Client
-	url      string
-	audience string
-	auth     []string
-	next     atomic.Uint64
+	send func() string
 }
 
 type stats struct {
@@ -193,11 +197,9 @@ func (g *generator) run(rate int, d time.Duration, workers int) stats {
 	return all
 }
 
-func (g *generator) send() string {
-	req, _ := http.NewRequest(http.MethodPost, g.url, nil)
-	req.Header.Set("Authorization", g.auth[g.next.Add(1)%uint64(len(g.auth))])
-	req.Header.Set("Katana-Audience", g.audience)
-	res, err := g.client.Do(req)
+// do sends req and reads the whole answer, so the connection is reused.
+func do(client *http.Client, req *http.Request) string {
+	res, err := client.Do(req)
 	if err != nil {
 		return "error"
 	}
