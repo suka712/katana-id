@@ -48,6 +48,12 @@ To redeploy or roll back by hand (signed in to AWS), pass a commit: `infra/deplo
 1. Send four requests to `/v1/normalize/datetime`, each with a different made-up `X-Forwarded-For`. The fourth must be a 429. If not, the value is too high.
 2. Try from another network, such as a phone on mobile data. It must get its own three tries. If not, the value is too low.
 
+## Headline benchmarks
+
+`infra/bench/headline.sh` makes three EC2 instances for about 75 minutes, runs
+the headline benchmarks on them and destroys them; see `bench/README.md`. Run it
+with no arguments first: it only reads, and prints what a run would cost.
+
 ## Removing it
 
 ```bash

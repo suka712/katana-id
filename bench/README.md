@@ -10,8 +10,27 @@ HDR latency histogram). The table below is built from those files by
 MacBook Air with 4 performance and 4 efficiency cores, sharing the machine with
 everything else open on it; Low Power Mode was on when checked on Dec 19, so
 likely for earlier runs too). They show direction, not capacity, and are never quoted as
-headline numbers. Only runs on the reference machines (two 8-vCPU AWS compute
-instances in one zone: one server, one load generator) are labelled `headline`.
+headline numbers. Only runs on the reference machines (8-vCPU AWS compute
+instances in one cluster placement group: one server, one load generator, and
+ClickHouse on a third) are labelled `headline`; `katana-bench` refuses the label
+anywhere that doesn't say which instance it is. Headline results also record
+the instance's on-demand price, and the table turns each throughput into a cost
+per billion checks (or tokens): the hours a billion take on one server instance.
+
+**The headline run** is one script, `infra/bench/headline.sh`, run from a clean
+checkout of the commit to measure:
+
+```sh
+infra/bench/headline.sh             # reads only: the account, quota, price and what a run would cost
+infra/bench/headline.sh run --yes   # makes 3 instances, runs everything below, copies the results here, destroys it all
+infra/bench/headline.sh destroy     # removes anything a run left behind, found by its tags
+```
+
+It takes about 75 minutes. The instances build that commit with the Go version
+`server/go.mod` asks for, and each powers itself off (which terminates it)
+after 150 minutes whatever happens to the script, so nothing is left billing.
+On the way out, success or not, the script deletes everything it made and
+checks that nothing is left.
 
 ## What is measured
 

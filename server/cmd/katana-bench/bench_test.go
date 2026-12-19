@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gitlab.com/nauri/katana-id/server/benchfmt"
 )
 
 const sample = `goos: darwin
@@ -64,5 +66,27 @@ func TestAckTable(t *testing.T) {
 	case <-a.done:
 	default:
 		t.Fatal("not done with every ack in")
+	}
+}
+
+func TestCostLine(t *testing.T) {
+	m := benchfmt.Machine{Instance: "c7g.2xlarge", PricePerHour: 0.36}
+	for _, tc := range []struct {
+		rate float64
+		unit string
+		want string
+	}{
+		{100_000, "checks/s", "; **$1.00 per billion checks** at $0.3600 an hour"},
+		{5_000_000, "checks/s", "; **$0.0200 per billion checks** at $0.3600 an hour"},
+		{20_000, "tokens", "; **$5.00 per billion tokens** at $0.3600 an hour"},
+		{2_000, "tokens/s", "; **$50.0 per billion tokens** at $0.3600 an hour"},
+		{1e9, "checks/s", "; **$0.000100 per billion checks** at $0.3600 an hour"},
+	} {
+		if got := cost(m, tc.rate, tc.unit); got != tc.want {
+			t.Errorf("%v %s: %q, want %q", tc.rate, tc.unit, got, tc.want)
+		}
+	}
+	if got := cost(benchfmt.Machine{}, 100_000, "checks/s"); got != "" {
+		t.Errorf("no price: %q", got)
 	}
 }

@@ -5,9 +5,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gitlab.com/nauri/katana-id/server/benchfmt"
@@ -86,7 +88,7 @@ func reportCmd(args []string) error {
 				if m.Name == "Issue" {
 					unit = "tokens/s"
 				}
-				row(name, fmt.Sprintf("**%s %s** (median of %d)", human(m.PerSecond), unit, m.Runs), "")
+				row(name, fmt.Sprintf("**%s %s** (median of %d)%s", human(m.PerSecond), unit, m.Runs, cost(r.Machine, m.PerSecond, unit)), "")
 			}
 		case r.Policy != nil:
 			pl := r.Policy
@@ -143,9 +145,12 @@ func reportCmd(args []string) error {
 				// The rate wasn't kept up, so the latency is mostly queueing: say so.
 				result = fmt.Sprintf("overloaded: %s req/s of %s asked, %d failed", human(h.Achieved), human(float64(h.TargetRate)), h.Failed)
 			}
-			what := "Verify over HTTP"
+			what, unit := "Verify over HTTP", "checks"
 			if r.Kind == "http-issue" {
-				what = "Token issue over HTTP (grant lookup, then signing)"
+				what, unit = "Token issue over HTTP (grant lookup, then signing)", "tokens"
+			}
+			if h.Achieved >= 0.97*float64(h.TargetRate) {
+				result += cost(r.Machine, h.Achieved, unit)
 			}
 			row(fmt.Sprintf("%s at %s req/s for %s", what, human(float64(h.TargetRate)), h.Duration),
 				result, fmt.Sprintf("%s / **%s** / %s", ms(l.P50), ms(l.P99), ms(l.P999)))
@@ -167,6 +172,31 @@ func reportCmd(args []string) error {
 	}
 	fmt.Printf("%d results into %s\n", len(results), *readme)
 	return nil
+}
+
+// cost says what a billion operations cost at perSecond on this machine,
+// when its price is known: for HTTP runs, on one machine of the type the
+// server ran on (the load generator's, the same type, is not counted).
+func cost(m benchfmt.Machine, perSecond float64, unit string) string {
+	c := benchfmt.CostPerBillion(m.PricePerHour, perSecond)
+	if c == 0 {
+		return ""
+	}
+	unit = strings.TrimSuffix(strings.TrimSuffix(unit, "/s"), "s")
+	return fmt.Sprintf("; **$%s per billion %ss** at $%.4f an hour", money(c), unit, m.PricePerHour)
+}
+
+// money keeps three significant figures, however small.
+func money(usd float64) string {
+	switch {
+	case usd >= 100:
+		return fmt.Sprintf("%.0f", usd)
+	case usd >= 10:
+		return fmt.Sprintf("%.1f", usd)
+	case usd >= 1:
+		return fmt.Sprintf("%.2f", usd)
+	}
+	return strconv.FormatFloat(usd, 'f', 2-int(math.Floor(math.Log10(usd))), 64) // 0.0183, 0.000412
 }
 
 // micros formats nanoseconds as microseconds.

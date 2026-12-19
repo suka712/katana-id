@@ -4,6 +4,7 @@
 package benchfmt
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,7 +48,17 @@ type Machine struct {
 	Instance string  `json:"instance,omitempty"` // cloud instance type, for headline runs
 	Region   string  `json:"region,omitempty"`
 	Notes    string  `json:"notes,omitempty"`
+	// PricePerHour is the instance type's on-demand price in US dollars, for
+	// headline runs: the cost per billion checks is worked out from it.
+	PricePerHour float64 `json:"price_per_hour_usd,omitempty"`
 }
+
+// The machine a headline run is on, as infra/bench/headline.sh sets it.
+const (
+	EnvInstance = "KATANA_BENCH_INSTANCE"   // e.g. c7g.2xlarge
+	EnvRegion   = "KATANA_BENCH_REGION"     // e.g. ap-southeast-1
+	EnvPrice    = "KATANA_BENCH_PRICE_HOUR" // on-demand USD an hour, e.g. 0.3264
+)
 
 // New starts a result for a run of this kind, on this machine and commit.
 func New(kind, label string) (*Result, error) {
@@ -61,6 +72,16 @@ func New(kind, label string) (*Result, error) {
 	if err != nil {
 		goVersion = runtime.Version()
 	}
+	m := machine()
+	switch label {
+	case "dev-only":
+	case "headline":
+		if m.Instance == "" {
+			return nil, fmt.Errorf(`"headline" is only for runs on the reference machines, which set $%s (infra/bench/headline.sh does)`, EnvInstance)
+		}
+	default:
+		return nil, fmt.Errorf(`label %q: use "dev-only", or "headline" on the reference machines`, label)
+	}
 	return &Result{
 		Schema:  1,
 		Kind:    kind,
@@ -68,7 +89,7 @@ func New(kind, label string) (*Result, error) {
 		Label:   label,
 		Commit:  commit,
 		Dirty:   status != "",
-		Machine: machine(),
+		Machine: m,
 		Go:      goVersion,
 		Command: "katana-bench " + strings.Join(os.Args[1:], " "),
 	}, nil
@@ -129,15 +150,40 @@ func machine() Machine {
 		}
 	case "linux":
 		if data, err := os.ReadFile("/proc/cpuinfo"); err == nil {
-			for line := range strings.Lines(string(data)) {
-				if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == "model name" {
-					m.CPU = strings.TrimSpace(v)
-					break
-				}
+			m.CPU = field(string(data), "model name")
+		}
+		if m.CPU == "" { // ARM: /proc/cpuinfo names no model, lscpu does (Neoverse-V1)
+			if out, err := run("", "lscpu"); err == nil {
+				m.CPU = cmp.Or(field(out, "Model name"), field(out, "Vendor ID")) // a VM may say only its vendor
 			}
 		}
+		if data, err := os.ReadFile("/proc/meminfo"); err == nil {
+			kb, _ := strconv.ParseFloat(strings.TrimSuffix(field(string(data), "MemTotal"), " kB"), 64)
+			m.MemoryGB = kb / (1 << 20)
+		}
 	}
+	m.Instance, m.Region = os.Getenv(EnvInstance), os.Getenv(EnvRegion)
+	m.PricePerHour, _ = strconv.ParseFloat(os.Getenv(EnvPrice), 64)
 	return m
+}
+
+// field is the value of the first "key: value" line with this key.
+func field(text, key string) string {
+	for line := range strings.Lines(text) {
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == key {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// CostPerBillion is what a billion operations cost at perSecond on a machine
+// with this hourly price: the price of the hours they take.
+func CostPerBillion(pricePerHour, perSecond float64) float64 {
+	if pricePerHour <= 0 || perSecond <= 0 {
+		return 0
+	}
+	return pricePerHour * 1e9 / perSecond / 3600
 }
 
 // RepoRoot is the top of the katana-id checkout.
