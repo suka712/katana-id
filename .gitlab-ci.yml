@@ -77,6 +77,25 @@ policy:
     - go vet ./...
     - go test . -args -policies 2000
 
+# The demo: an MCP tool guarded by Katana, and an agent using it (demo/, a
+# module of its own so the MCP SDK stays out of the server's dependencies).
+demo:
+  stage: check
+  tags: [ksx]
+  image: golang:1.27
+  variables:
+    GOPATH: $CI_PROJECT_DIR/.go
+  cache:
+    key: go-demo-$CI_COMMIT_REF_SLUG
+    paths: [.go/pkg/mod]
+  rules:
+    - changes: [server/agenttoken/**/*, server/policy/**/*, server/ratelimit/**/*, server/audit/**/*, demo/**/*, .gitlab-ci.yml]
+  script:
+    - cd demo
+    - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+    - go vet ./...
+    - go test ./...
+
 client:
   stage: check
   image: node:22
