@@ -22,6 +22,14 @@ type agentAuth struct {
 	close func()
 }
 
+// Grants read from the database are kept this long, and this many at most
+// (about 5 MB), so most token exchanges skip it. A grant revocation's cutoff
+// is this much later than the revocation; see agents.Handler.CacheGrants.
+const (
+	grantCacheAge  = 30 * time.Second
+	grantCacheSize = 20_000
+)
+
 // newAgentAuth sets up the issuer, the server's own verifier and the
 // revocation bus. Keys live in memory and rotate daily: a restart makes new
 // ones, and tokens signed before it stop verifying (they'd be gone within
@@ -68,13 +76,13 @@ func newAgentAuth(ctx context.Context, pool *pgxpool.Pool, sessionEmail func(*ht
 		shutdown()
 		return agentAuth{}, fmt.Errorf("revocation bus: %w", err)
 	}
-	if _, err := revbus.Follow(ctx, nc, verifier, nil); err != nil {
+	issuer := &agenttoken.Issuer{Name: issuerURL, Keys: keys}
+	h := agents.NewHandler(pool, sessionEmail, issuer, verifier, pub)
+	h.CacheGrants(grantCacheAge, grantCacheSize)
+	if _, err := revbus.Follow(ctx, nc, verifier, h.Heard); err != nil {
 		shutdown()
 		return agentAuth{}, fmt.Errorf("revocation bus: %w", err)
 	}
-
-	issuer := &agenttoken.Issuer{Name: issuerURL, Keys: keys}
-	h := agents.NewHandler(pool, sessionEmail, issuer, verifier, pub)
 	n, err := h.Resync(ctx, revbus.Retention)
 	if err != nil {
 		shutdown()

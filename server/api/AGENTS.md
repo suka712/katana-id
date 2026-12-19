@@ -70,6 +70,12 @@ Four ways, from narrowest to widest:
 so it tells a stranger nothing. Agent and user revocations are cutoffs in whole
 seconds: tokens issued at or before that second are refused, later ones work.
 
+A grant revocation's cutoff is 35 seconds after it is made. The API keeps the
+grants it reads for up to 30 seconds, so most token exchanges skip the
+database; each node drops its copy when it hears of the revocation, normally
+within milliseconds. A node that missed it could still exchange its copy until
+the copy expires, and the later cutoff makes every verifier refuse those tokens.
+
 Each revocation is recorded in the database, takes effect in Katana's own
 verifier at once, and goes out on the revocation bus (NATS JetStream) to every
 verifier that follows it. A verifier reads every revocation that still matters

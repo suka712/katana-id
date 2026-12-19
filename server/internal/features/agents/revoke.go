@@ -151,6 +151,7 @@ func (h *Handler) push(r agenttoken.Revocation) {
 		log.Printf("agents: apply revocation %s: %v", r.ID, err)
 		return
 	}
+	h.Heard(r)
 	h.bus.Send(r)
 }
 

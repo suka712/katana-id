@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"gitlab.com/nauri/katana-id/server/agenttoken"
 	"gitlab.com/nauri/katana-id/server/internal/natsembed"
 	"gitlab.com/nauri/katana-id/server/revbus"
@@ -179,5 +181,50 @@ func TestRestartPublishesRecentRevocationsAgain(t *testing.T) {
 	out := outsideVerifier(t, s1, ns) // trusts the old keys, follows the new bus
 	if _, err := out.Verify(tok, "calendar"); !errors.Is(err, agenttoken.ErrRevoked) {
 		t.Fatalf("after the restart, a verifier on the new bus accepts a revoked token: %v", err)
+	}
+}
+
+// TestRevokedGrantOnAnotherNode: a node that keeps a copy of a grant stops
+// exchanging it as soon as the revocation reaches it over the bus, long
+// before the copy would expire; and the revocation's cutoff outlasts any
+// copy, so a token a node gave out from one anyway is refused.
+func TestRevokedGrantOnAnotherNode(t *testing.T) {
+	ns := bus(t)
+	a, b := newServerOnBus(t, ns.URL()), newServerOnBus(t, ns.URL())
+	cookie := a.signIn()
+	id, secret := a.grant(cookie, "scheduler-7")
+	b.token(secret, "scheduler-7") // b now keeps a copy
+
+	start := time.Now()
+	if code, e := a.do("DELETE", "/v1/grants/"+id, "", "Cookie", cookie); code != 204 {
+		t.Fatalf("revoke grant: %d %v", code, e)
+	}
+	if code, e := a.exchange(secret, "scheduler-7", "calendar", "events:create"); code != 400 || e["error"] != "invalid_grant" {
+		t.Fatalf("a, which revoked it: %d %v", code, e)
+	}
+	for {
+		code, e := b.exchange(secret, "scheduler-7", "calendar", "events:create")
+		if code == 400 && e["error"] == "invalid_grant" {
+			break
+		}
+		if code != 200 || time.Since(start) > 5*time.Second {
+			t.Fatalf("b, %v after the revocation: %d %v", time.Since(start), code, e)
+		}
+		time.Sleep(20 * time.Millisecond) // under the per-IP limit of 600 a minute
+	}
+	t.Logf("b stopped exchanging the grant %v after it was revoked", time.Since(start).Round(time.Millisecond))
+
+	revs, err := a.queries.RecentRevocations(context.Background(), pgtype.Timestamptz{Time: start.Add(-time.Second), Valid: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cutoff time.Time
+	for _, r := range revs {
+		if r.Kind == agenttoken.RevokeGrant && r.Target == id {
+			cutoff = r.Cutoff.Time
+		}
+	}
+	if lo := start.Add(grantCacheAge).Truncate(time.Second); cutoff.Before(lo) {
+		t.Errorf("cutoff %v, want %v or later: copies live %v", cutoff, lo, grantCacheAge)
 	}
 }

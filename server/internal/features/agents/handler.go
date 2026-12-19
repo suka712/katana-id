@@ -43,6 +43,7 @@ type Handler struct {
 	issuer       *agenttoken.Issuer
 	verifier     *agenttoken.Verifier
 	bus          Bus
+	grants       *agenttoken.GrantCache // nil: every exchange reads the database
 }
 
 // Bus carries revocations to every verifier: a revbus.Publisher.
@@ -68,7 +69,37 @@ func (h *Handler) GrantRoutes(r chi.Router) {
 }
 
 // Exchange is the RFC 8693 token endpoint, backed by the stored grants.
-func (h *Handler) Exchange() http.Handler { return agenttoken.ExchangeHandler(h.issuer, h) }
+func (h *Handler) Exchange() http.Handler {
+	if h.grants != nil {
+		return agenttoken.ExchangeHandler(h.issuer, h.grants)
+	}
+	return agenttoken.ExchangeHandler(h.issuer, h)
+}
+
+// CacheGrants keeps grants read from the database for up to maxAge, at most
+// size of them, so most exchanges skip it. A revoked grant's copy is dropped
+// when the revocation is made here or heard on the bus (Heard), and the
+// revocation's cutoff covers maxAge, so a copy a node kept anyway can only
+// give out tokens every verifier refuses. Call it before serving.
+func (h *Handler) CacheGrants(maxAge time.Duration, size int) {
+	h.grants = agenttoken.NewGrantCache(h, maxAge, size)
+}
+
+// Heard takes in a revocation from the bus: a revoked grant's copy is
+// dropped. Pass it to revbus.Follow.
+func (h *Handler) Heard(r agenttoken.Revocation) {
+	if r.Kind == agenttoken.RevokeGrant && h.grants != nil {
+		h.grants.Forget(r.Grant)
+	}
+}
+
+// grantCutoff is the cutoff of a grant revocation made at t.
+func (h *Handler) grantCutoff(t time.Time) int64 {
+	if h.grants != nil {
+		return h.grants.Cutoff(t).Unix()
+	}
+	return t.Unix()
+}
 
 // Verify is the HTTP verify endpoint.
 func (h *Handler) Verify() http.Handler { return agenttoken.VerifyHandler(h.verifier, "") }
@@ -200,7 +231,7 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request, email string) *
 	if err != nil {
 		return missing
 	}
-	rev := agenttoken.Revocation{Kind: agenttoken.RevokeGrant, Grant: id.String(), At: time.Now().Unix()}
+	rev := agenttoken.Revocation{Kind: agenttoken.RevokeGrant, Grant: id.String(), At: h.grantCutoff(time.Now())}
 	err = pgx.BeginFunc(r.Context(), h.pool, func(tx pgx.Tx) error {
 		q := h.queries.WithTx(tx)
 		user, err := q.RevokeGrant(r.Context(), gendb.RevokeGrantParams{ID: pgtype.UUID{Bytes: id, Valid: true}, Email: email})
@@ -221,8 +252,8 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request, email string) *
 	return nil
 }
 
-// LookupGrant makes the handler an agenttoken.GrantStore. Each exchange reads
-// the database, so a revoked grant stops working at once.
+// LookupGrant makes the handler an agenttoken.GrantStore: it reads the
+// database. With CacheGrants, most exchanges use a copy instead.
 func (h *Handler) LookupGrant(ctx context.Context, secret string) (agenttoken.Grant, error) {
 	if !strings.HasPrefix(secret, agenttoken.GrantPrefix) {
 		return agenttoken.Grant{}, agenttoken.ErrUnknownGrant
