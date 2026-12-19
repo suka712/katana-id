@@ -129,10 +129,25 @@ a warning means "look", not "revert": rerun the job before acting on it.
   was p99 under 10 ms. Asked for 40k/s, it peaked at 22k to 27k/s with the
   Mac's cores all busy: the server took 4.2 cores, Postgres 2.7 and the load
   generator 1.6, so that ceiling measures the laptop. Postgres's share
-  matters in production, where each exchange is a round trip to Neon: a
-  grant cache would take it off the path. One 30 s run at 10k/s lost 13 of
-  300k requests to client-side connection errors (connections opened in a
-  burst); no run since has.
+  matters in production, where each exchange is a round trip to Neon: the
+  grant cache now takes it off the path (next finding). One 30 s run at
+  10k/s lost 13 of 300k requests to client-side connection errors
+  (connections opened in a burst).
+- **With grants kept for 30 s, Postgres leaves the token path** (Dec 19, A/B
+  against the same database and load, alternating: `d86952103856` reads
+  Postgres on every exchange, `6958cb72440f` keeps grants). At 20k tokens/s
+  Postgres went from 0.43 to 0.01 cores and the server from 2.22 to 1.59;
+  p50 0.19 to 0.13 ms, p99 0.44 to 0.29 ms. Asked for 40k/s, both were
+  overloaded, but the cache reached 33k/s against 29k/s, Postgres again at
+  0.01 cores against 0.96. A second pair at 20k/s, run in the other order
+  once the Mac had been loaded for six minutes, kept the CPU result (server
+  1.80 against 3.47 cores, Postgres 0.01 against 0.83), but its tails (p99
+  110 and 78 ms) are the laptop: the generator itself fell behind, with send
+  lag at p99 52 to 88 ms. The first cache run lost 16 of 1.2M requests to
+  client-side errors during a generator stall (send lag max 20 ms), with
+  nothing in the server's log; its rerun lost none. CPU is from each
+  process's CPU time over the whole run, grant setup and warmup included,
+  with the ClickHouse container paused.
 
 - **Audit ingest holds 250k events/s for 10 minutes on the Mac, with
   ClickHouse on the same machine** (Dec 19): 150M events, each stored once,
@@ -222,6 +237,12 @@ a warning means "look", not "revert": rerun the job before acting on it.
 <!-- results:start -->
 | Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
 |---|---|---|---|---|---|---|
+| 2026-12-19 07:47 | dev-only | Apple M2, 8 cores | Token issue over HTTP (grant lookup, then signing) at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.42 ms / **77.50 ms** / 87.74 ms | `d86952103856` |
+| 2026-12-19 07:46 | dev-only | Apple M2, 8 cores | Token issue over HTTP (grant lookup, then signing) at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.15 ms / **110.21 ms** / 191.87 ms | `6958cb72440f` |
+| 2026-12-19 07:44 | dev-only | Apple M2, 8 cores | Token issue over HTTP (grant lookup, then signing) at 40k req/s for 30s | overloaded: 33k req/s of 40k asked, 0 failed | 2.1 s / **6.4 s** / 6.4 s | `6958cb72440f` |
+| 2026-12-19 07:43 | dev-only | Apple M2, 8 cores | Token issue over HTTP (grant lookup, then signing) at 40k req/s for 30s | overloaded: 29k req/s of 40k asked, 0 failed | 3.5 s / **11.8 s** / 12.0 s | `d86952103856` |
+| 2026-12-19 07:42 | dev-only | Apple M2, 8 cores | Token issue over HTTP (grant lookup, then signing) at 20k req/s for 1m0s | **20k req/s**, 16 failed | 0.13 ms / **0.29 ms** / 14.49 ms | `6958cb72440f` |
+| 2026-12-19 07:41 | dev-only | Apple M2, 8 cores | Token issue over HTTP (grant lookup, then signing) at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.19 ms / **0.44 ms** / 1.14 ms | `d86952103856` |
 | 2026-12-19 07:18 | dev-only | Apple M2, 8 cores | Token issue over HTTP (grant lookup, then signing) at 60k req/s for 1m0s | overloaded: 17k req/s of 60k asked, 0 failed | 23.2 s / **66.1 s** / 67.0 s | `74cf3983d5f5` |
 | 2026-12-19 07:14 | dev-only | Apple M2, 8 cores | Token issue over HTTP (grant lookup, then signing) at 40k req/s for 1m0s | overloaded: 22k req/s of 40k asked, 0 failed | 22.5 s / **47.4 s** / 47.8 s | `74cf3983d5f5` |
 | 2026-12-19 07:12 | dev-only | Apple M2, 8 cores | Token issue over HTTP (grant lookup, then signing) at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.20 ms / **0.51 ms** / 0.90 ms | `74cf3983d5f5` |

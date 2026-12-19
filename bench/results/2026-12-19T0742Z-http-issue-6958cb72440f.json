@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "kind": "http-issue",
+  "date": "2026-12-19T07:42:45Z",
+  "label": "dev-only",
+  "commit": "6958cb72440f",
+  "dirty": false,
+  "machine": {
+    "os": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M2",
+    "cores": 8,
+    "memory_gb": 16,
+    "notes": "4 performance + 4 efficiency cores"
+  },
+  "go": "go1.25.5",
+  "command": "katana-bench issue -db postgres://postgres@127.0.0.1:55432/katana_issue_bench?sslmode=disable -url http://127.0.0.1:18080/v1/token -grants 5000 -rate 20000 -duration 60s -note grant cache, 30 s. A/B of the grant cache, alternating; ClickHouse container paused -out /Users/khiem/Repos/katana-id-grid/bench/results",
+  "http": {
+    "url": "http://127.0.0.1:18080/v1/token",
+    "target_rate": 20000,
+    "duration": "1m0s",
+    "warmup": "10s",
+    "tokens": 5000,
+    "workers": 512,
+    "sent": 1200000,
+    "ok": 1199984,
+    "failed": 16,
+    "achieved_rate": 19999.66111255709,
+    "latency_us": {
+      "p50": 127,
+      "p90": 175,
+      "p99": 288,
+      "p99_9": 14487,
+      "max": 59327,
+      "mean": 165.03401500000012
+    },
+    "send_lag_us": {
+      "p50": 41,
+      "p90": 82,
+      "p99": 103,
+      "p99_9": 2483,
+      "max": 20479,
+      "mean": 54.46849750000002
+    },
+    "service_us": {
+      "p50": 82,
+      "p90": 105,
+      "p99": 229,
+      "p99_9": 9199,
+      "max": 48191,
+      "mean": 110.08948250000005
+    },
+    "statuses": {
+      "200": 1199984,
+      "error": 16
+    },
+    "histogram": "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",
+    "note": "grant cache, 30 s. A/B of the grant cache, alternating; ClickHouse container paused"
+  }
+}

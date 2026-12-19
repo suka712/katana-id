@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "kind": "http-issue",
+  "date": "2026-12-19T07:41:27Z",
+  "label": "dev-only",
+  "commit": "d86952103856",
+  "dirty": false,
+  "machine": {
+    "os": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M2",
+    "cores": 8,
+    "memory_gb": 16,
+    "notes": "4 performance + 4 efficiency cores"
+  },
+  "go": "go1.27.0",
+  "command": "katana-bench issue -db postgres://postgres@127.0.0.1:55432/katana_issue_bench?sslmode=disable -url http://127.0.0.1:18080/v1/token -grants 5000 -rate 20000 -duration 60s -note no grant cache (every exchange reads Postgres). A/B of the grant cache, alternating; ClickHouse container paused -out /Users/khiem/Repos/katana-id-grid/bench/results",
+  "http": {
+    "url": "http://127.0.0.1:18080/v1/token",
+    "target_rate": 20000,
+    "duration": "1m0s",
+    "warmup": "10s",
+    "tokens": 5000,
+    "workers": 512,
+    "sent": 1200000,
+    "ok": 1200000,
+    "failed": 0,
+    "achieved_rate": 19999.877236753546,
+    "latency_us": {
+      "p50": 192,
+      "p90": 274,
+      "p99": 440,
+      "p99_9": 1144,
+      "max": 20383,
+      "mean": 207.13491999999988
+    },
+    "send_lag_us": {
+      "p50": 38,
+      "p90": 83,
+      "p99": 113,
+      "p99_9": 161,
+      "max": 4455,
+      "mean": 43.47253250000002
+    },
+    "service_us": {
+      "p50": 145,
+      "p90": 219,
+      "p99": 379,
+      "p99_9": 980,
+      "max": 19215,
+      "mean": 163.1853375000001
+    },
+    "statuses": {
+      "200": 1200000
+    },
+    "histogram": "HISTFAAAB9x42kRUD2iV1xW/53fPd78/73vvJS/Jy19T0TQNVl1qZXU2TlfEinWbyDpc6WQU67pusG6TraylZFl0LkvTNMbsqTGJ+vYWgoRHFzIJIlkQCaWEICGIBJEQQpAgEkIQkTDuvd+jX/Lun3PPPed3zvmdW9N6rkSIcLOwn4xmMptzfxN7n1jBfwkSQZCq2X70N1lapIu4j6wc4UFnSS14D/2W2Fi8NTlXPFb6PD1cNVM9u+H6phsvLjc82vboO3d3Trw20tTyRnb/1MHOtwZ/vPr22Dtj73a/l/3g0a8nfjv70cqplT89+bSlmXpO0+M2WmmnuU6a7qGF89R2iSYv0WQ/tV2jR9doOkc3/0VnBulZju4PUnuO7v+b5gZpOEfr1+hBlqav0OAVyg5QXz89uEJ9l+leP63109RlarlM6xdo8RKN99JUP632UsdlGrxA1y/QrQzdydB4hjouUfYi5f5JtzM0maGeDD3vobPnaeI89Z6jzJe03E1Xv6SOL2j8C+rqpKuf09DnNNlBa/+grr/Tw79Sbys1/4UWmunZZ7c/Wft44o/ZU/k/DPwu9+HdD3t+1fzL3hNfv3//+PDxzPG5nw0fy7/dd+TOkdEfrh+ePdx+aPXNG28u7u/bv/CDyb2ze/r2fPP69Ovf7J54rXvX/M6vX11+dWXHzCtrjc2NuW3z21q23nh5cctcw0DD3EuD9Ut12bqZzfnN3ZtyG5/UPnthuvZMbWttvmaseqa6rbq7KlM5Wjld0VLRUb6YHkvPpifL2su60qup9ZJsyWTJ49RYqjN1tni6+ExqvWg+ebb4drKjaDrZlxxIDiYGEl2J9fhAvCUxEs7GOsPe8F7YHo6FY7FnwWowGFv2l/xl/2LQGrQFZ4Ihf9Cf9zr8r/xRv92/6t33Zrx1N+/ddMfdx27W7fQeuE/UVTfvtrk97pzKqweqT62qDpVTWXVP9annzqKz6jx2xp0eNe0841tO3lnk55xxhpxOZ5an+R7f5FYnywu8xEPcyqN8Q3bxDGf4Oi/LHM/LKTkqO3hFDssFOSJvyxF5S16Xd+WYHJHNchEreIpR+RQjuIc7uIM2uYBlTGAAQxjGLQyhBd3oxkUM4Bb60I4RrFEnclimDszQEmWwRuv0kLqwSPP0lFZpnBZokqZoknI0RkO0RDfoIn1FU3ST8tRJXZSnCcpTF/VShgaojTI0THn6eID6qJk+a6MW+vQMNVMv9dKpUyf/3EYf/b6NTvzig5M/PfmT9w42HT164tiRo4cOvHvgQNPBY4ff2N2069CuH+04tu/wvnd2frdpX8Pu7bu2fH/3jp2N+3Y07mhobKqvq99S17i1pqFue1XV1ppN6Y31m2rqamvqN9bXNmyq3VhTX1GVrkin0xUV6VRpVUWiJkgXhVWJRGmqSKWCtJeqqgkSoVeUCtOJRFFQqhJBVSpIp72idKkKvEQi4XlhyEUJ5XkppcJEkAg85aVEEHgcchCGpUop9sLQYxWwChWUUl7ACglPwfOCUHiMQHkIoVSCPU8ppQKGDD3lMTxmj6GKWLHiULAAQgYYCoAHQG8UK8iQC9p6L4oUWAkWHjwGJAslPK3H9pZgVoFgBoOZPWOMIRgiwQADAsIDB8KTEMaBEbJSLGB2wvyEAgT0JyAVWIsgGMyQihmQSugJLpQZvUjfAVhB44PDAhKCIVl/UHrLDAHW/wrswKgYJwwIduCYYyWgtwICENaSXSnJLCGUhARDspHqge0MBgAB4w0mDmlBRHOZ8QCh4btWprTEhQBi0ADirAXCQGMJCJZ6kmA4MBdikPAhYCZVAh8MduCyZEhjLDo1huDAB+AijmKAkYSRaxUJn124cOCiAICLzYELAwZxPUtIQKCSY4CMYMRgYSBmPLGKa7mOSZgbDkMLfD0YiwJ6YGGt+noHF5XwjTcHkmOQbJSMPgRMWlxzjs2mOgYLG1YITsIWDE5kuUSfASzYYd/4d6PcShYQ7Nu7jgk+BsHscAkcbGBsQCXKtQwCbG0KKIvComGWDHMqLUi4lpaQkGDlIAmwvsdgxyjbzAkUqicAxK1xH4L1MaJKw1UmnY51aOBCOWxzCeEJJSBgkmygmzwoAVNzyay0ewEfLpv4BZgBoJg5ykEczGAXEWIXWgmFhFuuABvMKGAyFCVY2L0wJWerDeUzkhDgpEWIKBd+lD5Hg2UfCkkuhqEGF5tqSxtvHOWATr8efcRQVkiSdgPE9cIQzGXtwRIiDoa5IWFc6JMYXPPnfMswE24xbK0i8kmT4RcAuy2A9s0vFhGJbbmEDa4ErjJvjUEi2LHZ823/m6hcWwAl4LASLNk2s4ALIHKiy+awNEllsKMtMawZgUKzwgEDgiVcRNTSMuPJtKi0PP7WroBxZxYRar0SYNuExqnkQoczBDxhbnnWvguGYMECbOlo0RQqzvYVMud64QC2hRjCg2AGMwSDAS78sZELRD1n9ISJXUU2LX8cdlnnFjLiajlYwGeJcts+7IPhRARNAj7rOsPFy3AijryAzRGjktAn5XgFLmJA3NCpHNV4yfAjboqWhCag4WYMulUKadf3k2YsQ7XpjXJDp++ZV8EHIGEDKrGvSjViRtmS6kXLOAPPj+hRBgHsRbF+XnCaUA4H/yG8hX7GaeB/hE+wrfCQ+/YxZImXkDRsqUQJ9uDniON9/H8A+Y+0lQ==",
+    "note": "no grant cache (every exchange reads Postgres). A/B of the grant cache, alternating; ClickHouse container paused"
+  }
+}
