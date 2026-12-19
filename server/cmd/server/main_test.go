@@ -224,3 +224,23 @@ func TestRoutesStillReachNormalize(t *testing.T) {
 		t.Fatalf("token route: %d %v", code, e)
 	}
 }
+
+// TestDiscovery: a client that knows only the issuer finds every endpoint
+// from the metadata, and each is served here.
+func TestDiscovery(t *testing.T) {
+	s := newServer(t)
+	code, m := s.do("GET", "/.well-known/oauth-authorization-server", "")
+	if code != 200 || m["issuer"] != issuerURL || m["token_endpoint"] != issuerURL+"/v1/token" {
+		t.Fatalf("%d %v", code, m)
+	}
+	for field, method := range map[string]string{"token_endpoint": "POST", "jwks_uri": "GET", "revocation_endpoint": "POST"} {
+		url, _ := m[field].(string)
+		path, ok := strings.CutPrefix(url, issuerURL)
+		if !ok {
+			t.Fatalf("%s %q is not under the issuer", field, url)
+		}
+		if code, _ := s.do(method, path, ""); code == 404 || code == 405 {
+			t.Errorf("%s %s: %d", method, path, code)
+		}
+	}
+}

@@ -70,6 +70,13 @@ func newRouter(env *config.Env, auth *auth.Handler, keys *apikeys.Handler, agent
 	// Agents call these on every task or tool call, so they skip the 60/minute limit.
 	// Verifying is cheap and never touches the database.
 	r.Method(http.MethodGet, "/.well-known/jwks.json", agenttoken.JWKSHandler(agentAuth.keys))
+	// OAuth discovery (RFC 8414): how a client that knows only the issuer,
+	// such as an MCP client, finds the token endpoint and the keys.
+	if path, err := agenttoken.MetadataPath(env.IssuerURL); err != nil {
+		log.Printf("serving no OAuth metadata: %v", err)
+	} else {
+		r.Method(http.MethodGet, path, agenttoken.MetadataHandler(agenttoken.MetadataFor(env.IssuerURL)))
+	}
 	r.Handle("/v1/verify", agentAuth.Verify())
 
 	perIP := func(n int) func(http.Handler) http.Handler {

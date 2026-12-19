@@ -32,6 +32,10 @@ Scopes and audience must fit inside the grant. Errors use the OAuth shape:
 `{"error":"invalid_scope","error_description":"..."}`. For now the grant
 secret is the agent's only credential; agent keys come later.
 
+A client that knows only the issuer finds the token endpoint, the keys and
+revocation at `/.well-known/oauth-authorization-server` (RFC 8414 metadata),
+as MCP clients do once a tool's protected resource metadata names Katana.
+
 ## 3. The tool checks the token
 
 In Go, in-process (no network call; cached checks take tens of nanoseconds):
