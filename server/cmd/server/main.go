@@ -17,6 +17,7 @@ import (
 
 	"gitlab.com/nauri/katana-id/server/internal/config"
 	"gitlab.com/nauri/katana-id/server/internal/db"
+	"gitlab.com/nauri/katana-id/server/internal/features/activity"
 	"gitlab.com/nauri/katana-id/server/internal/features/agents"
 	"gitlab.com/nauri/katana-id/server/internal/features/apikeys"
 	"gitlab.com/nauri/katana-id/server/internal/features/auth"
@@ -79,14 +80,14 @@ func newRouter(env *config.Env, auth *auth.Handler, keys *apikeys.Handler, agent
 	}
 	r.Group(func(r chi.Router) {
 		r.Use(perIP(60))
-		routes(r, auth, keys, agentAuth.Handler, env, perIP)
+		routes(r, auth, keys, agentAuth.Handler, activity.Handler(agentAuth.activity, agentAuth.SessionUser), env, perIP)
 	})
 	r.With(perIP(600)).Method(http.MethodPost, "/v1/token", agentAuth.Exchange())
 	r.With(perIP(600)).Post("/v1/revoke", agentAuth.RevokeToken)
 	return r
 }
 
-func routes(r chi.Router, auth *auth.Handler, keys *apikeys.Handler, agentAuth *agents.Handler, env *config.Env, perIP func(int) func(http.Handler) http.Handler) {
+func routes(r chi.Router, auth *auth.Handler, keys *apikeys.Handler, agentAuth *agents.Handler, activity http.HandlerFunc, env *config.Env, perIP func(int) func(http.Handler) http.Handler) {
 	r.Route("/auth", func(r chi.Router) {
 		r.With(perIP(5)).Post("/send-otp", auth.SendOTP)
 		r.Post("/verify-otp", auth.VerifyOTP)
@@ -98,6 +99,7 @@ func routes(r chi.Router, auth *auth.Handler, keys *apikeys.Handler, agentAuth *
 		r.Route("/api-keys", keys.Routes)
 		r.Route("/grants", agentAuth.GrantRoutes)
 		r.Post("/agent-tokens/revoke", agentAuth.RevokeAll)
+		r.Get("/activity", activity)
 		normalize.NewHandler(normalize.Config{
 			Normalizers:    []normalize.Normalizer{datetime.New()},
 			SessionEmail:   auth.SessionEmail,

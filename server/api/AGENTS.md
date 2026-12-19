@@ -195,3 +195,38 @@ burst spread across verifiers can pass the burst at each of them, plus
 charged for it, so the excess is paid back with refused requests. Keep
 bursts small when a fleet is large. If the bus is down, each verifier
 enforces the limit on its own.
+
+## 8. Watching agents live
+
+A signed-in user can see what their agents are doing as it happens: tokens
+issued or refused, checks, policy decisions, and revocations. This is what
+the console's live view reads.
+
+```sh
+curl -H "Cookie: session=..." https://api.katanaid.com/v1/activity
+# {"events":[{"time":"2026-12-19T09:00:00.123456Z","kind":"issue","outcome":"ok",
+#   "agent":"scheduler-7","audience":"calendar","action":"events:create",
+#   "task":"task_...","token_id":"..."}, ...]}
+```
+
+```js
+const live = new EventSource("https://api.katanaid.com/v1/activity", { withCredentials: true });
+live.addEventListener("activity", (e) => show(JSON.parse(e.data)));
+live.addEventListener("dropped", (e) => note(JSON.parse(e.data).count + " events skipped"));
+```
+
+The stream starts with the same recent events, oldest first, then sends
+each new one. `kind` is `issue`, `verify`, `decide` or `revoke`, and
+`outcome` is `ok` or the error the agent got. `action` holds the scopes
+asked for (issue), the action decided (decide), or what was revoked
+(revoke: `token`, `agent`, `grant` or `user`). To stop an agent from the
+same view, use `POST /v1/agent-tokens/revoke` with `{"agent_id":"..."}` or
+`DELETE /v1/grants/{id}` (section 4).
+
+The server shows its own events. It also shows those of every
+`katana-verifier -audit` on the same NATS bus (`NATS_URL`). It keeps the
+last 50 events of each of its 2,000 most recently active users, in memory
+only (about 30 MB when full): a restart forgets them, and the audit log
+(section 6) keeps the history. Each user can have 5 live views
+open. A view that falls behind skips events rather than slow anything
+down, and says how many it skipped.

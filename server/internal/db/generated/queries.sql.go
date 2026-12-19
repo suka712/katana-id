@@ -498,7 +498,7 @@ const revokeGrant = `-- name: RevokeGrant :one
 UPDATE agent_grants g SET revoked_at = NOW()
 FROM users u
 WHERE g.id = $1 AND u.id = g.user_id AND u.email = $2 AND g.revoked_at IS NULL
-RETURNING g.user_id
+RETURNING g.user_id, g.agent_id
 `
 
 type RevokeGrantParams struct {
@@ -506,11 +506,16 @@ type RevokeGrantParams struct {
 	Email string
 }
 
-func (q *Queries) RevokeGrant(ctx context.Context, arg RevokeGrantParams) (pgtype.UUID, error) {
+type RevokeGrantRow struct {
+	UserID  pgtype.UUID
+	AgentID string
+}
+
+func (q *Queries) RevokeGrant(ctx context.Context, arg RevokeGrantParams) (RevokeGrantRow, error) {
 	row := q.db.QueryRow(ctx, revokeGrant, arg.ID, arg.Email)
-	var user_id pgtype.UUID
-	err := row.Scan(&user_id)
-	return user_id, err
+	var i RevokeGrantRow
+	err := row.Scan(&i.UserID, &i.AgentID)
+	return i, err
 }
 
 const touchAPIKey = `-- name: TouchAPIKey :exec

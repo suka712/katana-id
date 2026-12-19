@@ -11,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"gitlab.com/nauri/katana-id/server/agenttoken"
+	"gitlab.com/nauri/katana-id/server/internal/features/activity"
 	"gitlab.com/nauri/katana-id/server/internal/features/agents"
 	"gitlab.com/nauri/katana-id/server/internal/natsembed"
 	"gitlab.com/nauri/katana-id/server/revbus"
@@ -18,8 +19,9 @@ import (
 
 type agentAuth struct {
 	*agents.Handler
-	keys  *agenttoken.Keyring
-	close func()
+	keys     *agenttoken.Keyring
+	activity *activity.Hub // what each user's agents are doing, for the console
+	close    func()
 }
 
 // newAgentAuth sets up the issuer, the server's own verifier and the
@@ -75,13 +77,21 @@ func newAgentAuth(ctx context.Context, pool *pgxpool.Pool, sessionEmail func(*ht
 
 	issuer := &agenttoken.Issuer{Name: issuerURL, Keys: keys}
 	h := agents.NewHandler(pool, sessionEmail, issuer, verifier, pub)
+	// The console's live view: this server's own events, and those of
+	// katana-verifiers on the same bus.
+	hub := activity.NewHub()
+	h.RecordTo(hub.Add)
+	if _, err := activity.Follow(nc, hub); err != nil {
+		shutdown()
+		return agentAuth{}, fmt.Errorf("activity: %w", err)
+	}
 	n, err := h.Resync(ctx, revbus.Retention)
 	if err != nil {
 		shutdown()
 		return agentAuth{}, fmt.Errorf("resync revocations: %w", err)
 	}
 	log.Printf("revocation bus up (%s); %d recent revocations published again", map[bool]string{true: "in-process NATS", false: natsURL}[natsURL == ""], n)
-	return agentAuth{Handler: h, keys: keys, close: func() {
+	return agentAuth{Handler: h, keys: keys, activity: hub, close: func() {
 		done, stop := context.WithTimeout(context.Background(), 3*time.Second)
 		defer stop()
 		pub.Close(done)

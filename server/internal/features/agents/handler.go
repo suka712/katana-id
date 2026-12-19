@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gitlab.com/nauri/katana-id/server/agenttoken"
+	"gitlab.com/nauri/katana-id/server/audit"
 	gendb "gitlab.com/nauri/katana-id/server/internal/db/generated"
 	"gitlab.com/nauri/katana-id/server/internal/httputil"
 )
@@ -43,6 +44,34 @@ type Handler struct {
 	issuer       *agenttoken.Issuer
 	verifier     *agenttoken.Verifier
 	bus          Bus
+	record       func(audit.Event)
+}
+
+// RecordTo reports to record every token issued or refused, every check by
+// the server's own verify endpoint, and every revocation. record must not
+// block. Call it before serving.
+func (h *Handler) RecordTo(record func(audit.Event)) { h.record = record }
+
+// SessionUser names the signed-in user as token subjects do.
+func (h *Handler) SessionUser(r *http.Request) (string, bool, error) {
+	email, ok := h.sessionEmail(r)
+	if !ok {
+		return "", false, nil
+	}
+	user, err := h.queries.GetUserByEmail(r.Context(), email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return userID(user.ID), true, nil
+}
+
+func (h *Handler) note(e audit.Event) {
+	if h.record != nil {
+		h.record(e)
+	}
 }
 
 // Bus carries revocations to every verifier: a revbus.Publisher.
@@ -68,10 +97,27 @@ func (h *Handler) GrantRoutes(r chi.Router) {
 }
 
 // Exchange is the RFC 8693 token endpoint, backed by the stored grants.
-func (h *Handler) Exchange() http.Handler { return agenttoken.ExchangeHandler(h.issuer, h) }
+func (h *Handler) Exchange() http.Handler {
+	return agenttoken.ExchangeHandler(h.issuer, h, agenttoken.WithExchangeRecorder(func(o *agenttoken.ExchangeOutcome) {
+		e := audit.Event{Kind: audit.KindIssue, Outcome: o.Code, User: o.Grant.UserID, Agent: o.Grant.AgentID,
+			Audience: o.Audience, Action: strings.Join(o.Scopes, " "), Task: o.Task}
+		if o.Claims != nil {
+			e.TokenID = o.Claims.ID
+		}
+		h.note(e)
+	}))
+}
 
 // Verify is the HTTP verify endpoint.
-func (h *Handler) Verify() http.Handler { return agenttoken.VerifyHandler(h.verifier, "") }
+func (h *Handler) Verify() http.Handler {
+	return agenttoken.VerifyHandler(h.verifier, "", agenttoken.WithRecorder(func(o *agenttoken.Outcome) {
+		e := audit.Event{Kind: audit.KindVerify, Outcome: o.Code, Audience: o.Audience}
+		if c := o.Claims; c != nil {
+			e.User, e.Agent, e.Task, e.TokenID = c.Subject, c.Actor.Subject, c.TaskID, c.ID
+		}
+		h.note(e)
+	}))
+}
 
 type grantBody struct {
 	ID        string    `json:"id"`
@@ -201,13 +247,15 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request, email string) *
 		return missing
 	}
 	rev := agenttoken.Revocation{Kind: agenttoken.RevokeGrant, Grant: id.String(), At: time.Now().Unix()}
+	var grant gendb.RevokeGrantRow
 	err = pgx.BeginFunc(r.Context(), h.pool, func(tx pgx.Tx) error {
 		q := h.queries.WithTx(tx)
-		user, err := q.RevokeGrant(r.Context(), gendb.RevokeGrantParams{ID: pgtype.UUID{Bytes: id, Valid: true}, Email: email})
+		var err error
+		grant, err = q.RevokeGrant(r.Context(), gendb.RevokeGrantParams{ID: pgtype.UUID{Bytes: id, Valid: true}, Email: email})
 		if err != nil {
 			return err
 		}
-		rev, _, err = record(r.Context(), q, user, rev)
+		rev, _, err = record(r.Context(), q, grant.UserID, rev)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -217,6 +265,7 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request, email string) *
 		return internal(err)
 	}
 	h.push(rev)
+	h.note(audit.Event{Kind: audit.KindRevoke, Outcome: "ok", User: userID(grant.UserID), Agent: grant.AgentID, Action: agenttoken.RevokeGrant})
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

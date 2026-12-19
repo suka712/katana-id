@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"gitlab.com/nauri/katana-id/server/agenttoken"
+	"gitlab.com/nauri/katana-id/server/audit"
 	gendb "gitlab.com/nauri/katana-id/server/internal/db/generated"
 	"gitlab.com/nauri/katana-id/server/internal/httputil"
 )
@@ -51,6 +52,7 @@ func (h *Handler) RevokeAll(w http.ResponseWriter, r *http.Request) {
 			return internal(err)
 		}
 		h.push(rev)
+		h.note(audit.Event{Kind: audit.KindRevoke, Outcome: "ok", User: rev.User, Agent: rev.Agent, Action: rev.Kind})
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})(w, r)
@@ -84,6 +86,8 @@ func (h *Handler) RevokeToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if fresh {
 		h.push(rev)
+		h.note(audit.Event{Kind: audit.KindRevoke, Outcome: "ok", User: c.Subject, Agent: c.Actor.Subject,
+			Audience: c.Audience, Action: agenttoken.RevokeToken, Task: c.TaskID, TokenID: c.ID})
 	}
 }
 

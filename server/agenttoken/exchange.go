@@ -91,7 +91,14 @@ const maxTaskIDLen = 64
 // and answers with a 5-minute token for that one task. The agent id is
 // matched against the grant: in this version the grant secret is the only
 // credential, so whoever holds it can act as that agent.
-func ExchangeHandler(iss *Issuer, grants GrantStore) http.Handler {
+//
+// With WithExchangeRecorder, every exchange whose grant was found is
+// reported, issued or refused.
+func ExchangeHandler(iss *Issuer, grants GrantStore, opts ...ExchangeOption) http.Handler {
+	var o exchangeOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodPost {
@@ -146,18 +153,24 @@ func ExchangeHandler(iss *Issuer, grants GrantStore) http.Handler {
 			oauthError(w, http.StatusInternalServerError, "server_error", "try again")
 			return
 		}
+		aud := f.Get("audience")
+		refuse := func(status int, code, desc string) {
+			oauthError(w, status, code, desc)
+			if o.record != nil {
+				o.record(&ExchangeOutcome{Request: r, Grant: &grant, Audience: aud, Scopes: scopes, Task: task, Code: code})
+			}
+		}
 		if grant.AgentID != f.Get("actor_token") {
-			oauthError(w, http.StatusBadRequest, "invalid_grant", "the grant is not for this agent")
+			refuse(http.StatusBadRequest, "invalid_grant", "the grant is not for this agent")
 			return
 		}
-		aud := f.Get("audience")
 		if !slices.Contains(grant.Audiences, aud) {
-			oauthError(w, http.StatusBadRequest, "invalid_target", "the grant doesn't cover this audience")
+			refuse(http.StatusBadRequest, "invalid_target", "the grant doesn't cover this audience")
 			return
 		}
 		for _, s := range scopes {
 			if !slices.Contains(grant.Scopes, s) {
-				oauthError(w, http.StatusBadRequest, "invalid_scope", "the grant doesn't cover scope "+s)
+				refuse(http.StatusBadRequest, "invalid_scope", "the grant doesn't cover scope "+s)
 				return
 			}
 		}
@@ -165,8 +178,11 @@ func ExchangeHandler(iss *Issuer, grants GrantStore) http.Handler {
 		tok, c, err := iss.Issue(Request{UserID: grant.UserID, AgentID: grant.AgentID, Audience: aud, Scopes: scopes, TaskID: task, GrantID: grant.ID})
 		if err != nil {
 			log.Printf("token exchange: issue: %v", err)
-			oauthError(w, http.StatusInternalServerError, "server_error", "try again")
+			refuse(http.StatusInternalServerError, "server_error", "try again")
 			return
+		}
+		if o.record != nil {
+			o.record(&ExchangeOutcome{Request: r, Grant: &grant, Claims: &c, Audience: aud, Scopes: scopes, Task: task, Code: "ok"})
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
@@ -178,6 +194,33 @@ func ExchangeHandler(iss *Issuer, grants GrantStore) http.Handler {
 			"task_id":           c.TaskID,
 		})
 	})
+}
+
+// An ExchangeOption changes what ExchangeHandler does.
+type ExchangeOption func(*exchangeOptions)
+
+type exchangeOptions struct {
+	record func(*ExchangeOutcome)
+}
+
+// ExchangeOutcome is how ExchangeHandler answered a request whose grant it
+// found: the user and agent are known even when it refused.
+type ExchangeOutcome struct {
+	Request  *http.Request
+	Grant    *Grant
+	Claims   *Claims // the issued token's; nil when refused
+	Audience string
+	Scopes   []string // asked for
+	Task     string
+	// Code is "ok", or the OAuth error the client got: "invalid_grant",
+	// "invalid_target", "invalid_scope" or "server_error".
+	Code string
+}
+
+// WithExchangeRecorder calls record after every exchange whose grant was
+// found. It runs on the request path, so it must not block.
+func WithExchangeRecorder(record func(*ExchangeOutcome)) ExchangeOption {
+	return func(o *exchangeOptions) { o.record = record }
 }
 
 func validTaskID(s string) bool {

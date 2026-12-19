@@ -378,7 +378,8 @@ func TestExchange(t *testing.T) {
 	grants := &MemoryGrants{}
 	secret := NewGrantSecret()
 	grants.Add(secret, Grant{ID: "g1", UserID: "khai", AgentID: "scheduler-7", Scopes: []string{"events:create", "events:read"}, Audiences: []string{"calendar"}, ExpiresAt: time.Now().Add(time.Hour)})
-	h := ExchangeHandler(f.iss, grants)
+	var outcomes []ExchangeOutcome
+	h := ExchangeHandler(f.iss, grants, WithExchangeRecorder(func(o *ExchangeOutcome) { outcomes = append(outcomes, *o) }))
 
 	form := func(edit func(url.Values)) url.Values {
 		v := url.Values{
@@ -449,6 +450,25 @@ func TestExchange(t *testing.T) {
 	rec, body = post(form(func(v url.Values) { v.Del("task_id") }))
 	if rec.Code != 200 || !strings.HasPrefix(body["task_id"].(string), "task_") {
 		t.Fatalf("no task id made up: %v", body)
+	}
+
+	// Only exchanges whose grant was found are reported: then the user and
+	// agent are known, even when refused.
+	var codes []string
+	for _, o := range outcomes {
+		codes = append(codes, o.Code)
+		if o.Grant == nil || o.Grant.UserID != "khai" || o.Request == nil || o.Audience == "" {
+			t.Errorf("outcome %+v", o)
+		}
+		if (o.Claims != nil) != (o.Code == "ok") {
+			t.Errorf("%s: claims %v", o.Code, o.Claims)
+		}
+	}
+	if got := strings.Join(codes, " "); got != "ok invalid_grant invalid_scope invalid_target ok" {
+		t.Fatalf("recorded %s", got)
+	}
+	if outcomes[0].Claims.TaskID != "book-standup" || outcomes[0].Task != "book-standup" || outcomes[2].Scopes[1] != "events:delete" {
+		t.Fatalf("first outcome %+v", outcomes[0])
 	}
 }
 

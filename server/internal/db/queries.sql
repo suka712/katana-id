@@ -79,7 +79,7 @@ ORDER BY g.created_at DESC;
 UPDATE agent_grants g SET revoked_at = NOW()
 FROM users u
 WHERE g.id = $1 AND u.id = g.user_id AND u.email = $2 AND g.revoked_at IS NULL
-RETURNING g.user_id;
+RETURNING g.user_id, g.agent_id;
 
 -- name: GetLiveGrant :one
 SELECT id, user_id, agent_id, scopes, audiences, expires_at FROM agent_grants
