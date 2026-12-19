@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "kind": "http-issue",
+  "date": "2026-12-19T07:12:03Z",
+  "label": "dev-only",
+  "commit": "74cf3983d5f5",
+  "dirty": false,
+  "machine": {
+    "os": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M2",
+    "cores": 8,
+    "memory_gb": 16,
+    "notes": "4 performance + 4 efficiency cores"
+  },
+  "go": "go1.25.5",
+  "command": "katana-bench issue -db postgres://postgres@127.0.0.1:55432/katana_issue_bench?sslmode=disable -url http://127.0.0.1:18080/v1/token -grants 5000 -rate 20000 -duration 1m -warmup 10s -note Fanless MacBook Air M2 in Low Power Mode, kept awake with caffeinate; API server, Postgres 17 and the load generator on the same Mac; grants looked up in Postgres on every exchange",
+  "http": {
+    "url": "http://127.0.0.1:18080/v1/token",
+    "target_rate": 20000,
+    "duration": "1m0s",
+    "warmup": "10s",
+    "tokens": 5000,
+    "workers": 512,
+    "sent": 1200000,
+    "ok": 1200000,
+    "failed": 0,
+    "achieved_rate": 19999.887639631248,
+    "latency_us": {
+      "p50": 205,
+      "p90": 310,
+      "p99": 511,
+      "p99_9": 901,
+      "max": 11135,
+      "mean": 222.19168416666625
+    },
+    "send_lag_us": {
+      "p50": 39,
+      "p90": 86,
+      "p99": 122,
+      "p99_9": 184,
+      "max": 2551,
+      "mean": 44.650622500000054
+    },
+    "service_us": {
+      "p50": 156,
+      "p90": 254,
+      "p99": 446,
+      "p99_9": 796,
+      "max": 9623,
+      "mean": 177.06353916666674
+    },
+    "statuses": {
+      "200": 1200000
+    },
+    "histogram": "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",
+    "note": "Fanless MacBook Air M2 in Low Power Mode, kept awake with caffeinate; API server, Postgres 17 and the load generator on the same Mac; grants looked up in Postgres on every exchange"
+  }
+}

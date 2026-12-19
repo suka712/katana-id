@@ -19,7 +19,8 @@ instances in one zone: one server, one load generator) are labelled `headline`.
 |---|---|---|
 | Cached token checks | `BenchmarkVerifyCached`: 10,000 tokens already checked once, all cores checking at once | 5M/s on 8 vCPU |
 | Cold token checks | `BenchmarkVerifyCold`: the same with the cache off, so every check verifies the Ed25519 signature | 100k/s on 8 vCPU |
-| Token signing | `BenchmarkIssue`: the issuer's signing step, all cores | (issuance target, 20k/s at p99 under 10 ms, is measured over HTTP later) |
+| Token signing | `BenchmarkIssue`: the issuer's signing step, all cores | (see token issue over HTTP) |
+| Token issue over HTTP | `katana-bench issue` against the API server: grants made in its Postgres, then traded for tokens at `/v1/token` at a fixed rate (open loop), each grant from its own address | 20k tokens/s at p99 under 10 ms |
 | Verify over HTTP | `katana-bench http` against `katana-verifier`: a fixed arrival rate (open loop), latency from when each request was due | 150k req/s at p99 under 2 ms |
 | Policy decision | `bench/policy`: the 21 rules in `bench/policy/rules.policy` for four tools, given to Katana's engine and, through `policy.ToRego`, to OPA; the same 10,000 generated inputs; each decision timed alone on one goroutine, then decisions a second with every core busy | p99 under 20 µs, 5x faster than OPA on the same rules |
 | Revocation reach | `katana-bench revoke`: 50 verifier processes follow the revocation bus, each with every test token already checked and cached; 1,000 token revocations go on the bus at a fixed rate; each verifier reports the moment it refuses a revoked token | p99 under 250 ms to 50 verifiers |
@@ -46,6 +47,14 @@ go run ./cmd/katana-bench micro
 go run ./cmd/katana-bench keys -dir /tmp/kb
 go run ./cmd/katana-verifier -issuer https://bench.katana.local -jwks /tmp/kb/jwks.json -audience bench &
 go run ./cmd/katana-bench http -keys /tmp/kb -rate 20000 -duration 60s
+
+# Token issue over HTTP: the API server on a throwaway Postgres database, trusting one proxy hop so
+# each grant's X-Forwarded-For counts as its own address (the per-address limit is 600 a minute)
+createdb -h 127.0.0.1 katana_issue_bench
+DB_URL=postgres://postgres@127.0.0.1/katana_issue_bench PORT=18080 TRUSTED_PROXIES=1 RESEND_API_KEY=unused \
+  ALLOWED_ORIGINS=http://localhost ISSUER_URL=https://bench.katana.local /tmp/kb/server &
+/tmp/kb/katana-bench issue -db postgres://postgres@127.0.0.1/katana_issue_bench -url http://127.0.0.1:18080/v1/token \
+  -grants 5000 -rate 20000 -duration 60s
 
 # Revocation reach: NATS inside katana-bench, 50 verifier processes, 1,000 revocations at 100/s
 go build -o /tmp/kb/ ./cmd/katana-bench && /tmp/kb/katana-bench revoke -verifiers 50 -revocations 1000 -rate 100
@@ -113,6 +122,17 @@ is more than 10% slower (`katana-bench compare`). Shared runners are noisy, so
 a warning means "look", not "revert": rerun the job before acting on it.
 
 ## Findings so far (dev-only)
+
+- **Token issue holds 20k tokens/s at p99 0.5 ms on the Mac, with every
+  exchange looking its grant up in Postgres** (Dec 19): 1.2M exchanges in a
+  minute, all answered 200, p50 0.21 ms, p99 0.51 ms, max 11 ms. The target
+  was p99 under 10 ms. Asked for 40k/s, it peaked at 22k to 27k/s with the
+  Mac's cores all busy: the server took 4.2 cores, Postgres 2.7 and the load
+  generator 1.6, so that ceiling measures the laptop. Postgres's share
+  matters in production, where each exchange is a round trip to Neon: a
+  grant cache would take it off the path. One 30 s run at 10k/s lost 13 of
+  300k requests to client-side connection errors (connections opened in a
+  burst); no run since has.
 
 - **Audit ingest holds 250k events/s for 10 minutes on the Mac, with
   ClickHouse on the same machine** (Dec 19): 150M events, each stored once,
@@ -202,6 +222,9 @@ a warning means "look", not "revert": rerun the job before acting on it.
 <!-- results:start -->
 | Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
 |---|---|---|---|---|---|---|
+| 2026-12-19 07:18 | dev-only | Apple M2, 8 cores | Token issue over HTTP (grant lookup, then signing) at 60k req/s for 1m0s | overloaded: 17k req/s of 60k asked, 0 failed | 23.2 s / **66.1 s** / 67.0 s | `74cf3983d5f5` |
+| 2026-12-19 07:14 | dev-only | Apple M2, 8 cores | Token issue over HTTP (grant lookup, then signing) at 40k req/s for 1m0s | overloaded: 22k req/s of 40k asked, 0 failed | 22.5 s / **47.4 s** / 47.8 s | `74cf3983d5f5` |
+| 2026-12-19 07:12 | dev-only | Apple M2, 8 cores | Token issue over HTTP (grant lookup, then signing) at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.20 ms / **0.51 ms** / 0.90 ms | `74cf3983d5f5` |
 | 2026-12-18 21:30 | dev-only | Apple M2, 8 cores | Audit ingest alone: a backlog of 15.0M events on NATS, drained into ClickHouse | **737k events/s**, 0 lost, 0 duplicated | – | `92f562c2efba` |
 | 2026-12-18 21:29 | dev-only | Apple M2, 8 cores | Audit ingest: 500k events/s for 1m0s from 4 emitters, through NATS on disk into ClickHouse (lag from Emit to stored) | **30.0M of 30.0M stored**, 0 lost, 0 duplicated; 491k stored/s | 653.05 ms / **1.2 s** / 1.2 s | `92f562c2efba` |
 | 2026-12-18 21:28 | dev-only | Apple M2, 8 cores | Audit ingest: 250k events/s for 10m0s from 4 emitters, through NATS on disk into ClickHouse (lag from Emit to stored) | **150.0M of 150.0M stored**, 0 lost, 0 duplicated; 250k stored/s | 609.25 ms / **1.1 s** / 1.2 s | `cb6d1570baba` |
