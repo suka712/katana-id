@@ -41,6 +41,27 @@ The job gets into AWS with GitLab's OIDC token, no stored keys. The role `katana
 
 To redeploy or roll back by hand (signed in to AWS), pass a commit: `infra/deploy.sh <sha>`. Migrations run at start-up and are not rolled back.
 
+## CI runner
+
+The checks (`server`, `bench`, `policy`, `client`) run on a runner of our own, on ksx, a home server on the tailnet; GitLab's free minutes ran out in December 2026. Building the image and deploying stay on GitLab's runners, so the deploy job's AWS token never reaches ksx. While GitLab's minutes are used up, those two can't run: deploy by hand (build and push the image, then `infra/deploy.sh <sha>`).
+
+The runner takes only jobs tagged `ksx`, runs them in unprivileged Docker containers, and only for this project. It polls GitLab over HTTPS: ksx needs no open port. To set it up on ksx (Debian, Docker installed, signed in as a sudoer):
+
+1. In GitLab, *nauri/katana-id → Settings → CI/CD → Runners → New project runner*: tag `ksx`, leave *Run untagged jobs* off, and copy the `glrt-` token it shows (once).
+2. On ksx:
+
+   ```bash
+   curl -L https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.deb.sh | sudo bash
+   sudo apt-get install -y gitlab-runner
+   read -rs RUNNER_TOKEN   # paste the token: it stays out of the shell history
+   sudo gitlab-runner register --non-interactive --url https://gitlab.com --token "$RUNNER_TOKEN" \
+     --executor docker --docker-image alpine:3.22 --docker-pull-policy if-not-present --description ksx
+   sudo sed -i 's/^concurrent = .*/concurrent = 2/' /etc/gitlab-runner/config.toml
+   sudo gitlab-runner verify
+   ```
+
+`if-not-present` keeps images (Go, Node, Postgres, ClickHouse) between jobs instead of pulling them each time, which also stays under Docker Hub's pull limits. `concurrent = 2` runs two jobs at once; lower it to 1 if ClickHouse and the Go tests crowd the machine. `docker system prune` now and then reclaims disk.
+
 ## Check after the first deploy
 
 `TRUSTED_PROXIES` is assumed to be 1. Confirm it before launch:

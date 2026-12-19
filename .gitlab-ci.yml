@@ -1,4 +1,9 @@
 # Checks everything; on main, builds the server image and deploys it. infra/README.md has the setup.
+#
+# The checks run on our own runner (tag ksx, a home server: see "CI runner"
+# in infra/README.md), which takes only jobs tagged for it. Building the
+# image and deploying stay on GitLab's runners: the deploy job's AWS token
+# never reaches a machine of ours.
 stages: [check, image, deploy]
 
 # A runner failing before the script runs (an image pull refused for rate
@@ -10,6 +15,7 @@ default:
 
 server:
   stage: check
+  tags: [ksx]
   image: golang:1.27
   services:
     - postgres:17
@@ -40,6 +46,7 @@ server:
 
 bench:
   stage: check
+  tags: [ksx]
   image: golang:1.27
   variables:
     GOPATH: $CI_PROJECT_DIR/.go
@@ -63,6 +70,7 @@ bench:
 # file and random policies (bench/policy, a module of its own because of OPA).
 policy:
   stage: check
+  tags: [ksx]
   image: golang:1.27
   variables:
     GOPATH: $CI_PROJECT_DIR/.go
@@ -79,6 +87,7 @@ policy:
 
 client:
   stage: check
+  tags: [ksx]
   image: node:22
   cache:
     key: pnpm-$CI_COMMIT_REF_SLUG
