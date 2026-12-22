@@ -15,14 +15,15 @@ export function KatanaMark({ className }: { className?: string }) {
         <linearGradient
           id={gradId}
           gradientUnits="userSpaceOnUse"
-          x1="44"
-          y1="26"
-          x2="82"
+          x1="50"
+          y1="48"
+          x2="80"
           y2="82"
         >
-          <stop offset="0" stopColor="#FFFFFF" />
-          <stop offset="0.52" stopColor="#D4D8E2" />
-          <stop offset="1" stopColor="#727888" />
+          <stop offset="0" stopColor="#D6F1FF" />
+          <stop offset="0.14" stopColor="#6CC0F5" />
+          <stop offset="0.42" stopColor="#1C74DC" />
+          <stop offset="1" stopColor="#0A2C93" />
         </linearGradient>
       </defs>
       <path
