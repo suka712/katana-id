@@ -13,14 +13,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/resend/resend-go/v3"
 
 	"gitlab.com/nauri/katana-id/server/agenttoken"
 	"gitlab.com/nauri/katana-id/server/internal/config"
 	"gitlab.com/nauri/katana-id/server/internal/db"
 	gendb "gitlab.com/nauri/katana-id/server/internal/db/generated"
-	"gitlab.com/nauri/katana-id/server/internal/features/apikeys"
-	authpkg "gitlab.com/nauri/katana-id/server/internal/features/auth"
 	"gitlab.com/nauri/katana-id/server/internal/obs"
 )
 
@@ -31,6 +28,7 @@ type server struct {
 	h       http.Handler
 	queries *gendb.Queries
 	metrics *obs.Metrics
+	ip      string // where its requests come from, if set
 }
 
 // newServer builds the real router. It needs a disposable Postgres in TEST_DB_URL; CI sets it.
@@ -38,27 +36,36 @@ func newServer(t *testing.T) *server { return newServerOnBus(t, "") }
 
 // newServerOnBus is newServer with its revocation bus at natsURL ("" for its own, in-process).
 func newServerOnBus(t *testing.T, natsURL string) *server {
-	dbURL := os.Getenv("TEST_DB_URL")
-	if dbURL == "" {
+	return newServerWith(t, &config.Env{NatsURL: natsURL})
+}
+
+func newServerWith(t *testing.T, env *config.Env) *server {
+	env.DatabaseURL, env.IssuerURL, env.ResendAPIKey = os.Getenv("TEST_DB_URL"), issuerURL, "re_test"
+	if env.DatabaseURL == "" {
 		t.Skip("TEST_DB_URL is not set")
 	}
-	queries, pool, err := db.Connect(context.Background(), dbURL)
+	queries, pool, err := db.Connect(context.Background(), env.DatabaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := db.RunMigrations(dbURL); err != nil {
+	if err := db.RunMigrations(env.DatabaseURL); err != nil {
 		t.Fatal(err)
 	}
-	auth := authpkg.NewHandler(queries, resend.NewClient("re_test"))
-	env := &config.Env{IssuerURL: issuerURL}
-	metrics := obs.NewMetrics()
-	agentAuth, err := newAgentAuth(context.Background(), pool, auth.SessionEmail, issuerURL, natsURL, metrics)
+	rdb, err := connectRedis(env.RedisURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(agentAuth.close)
-	return &server{t, newRouter(env, auth, apikeys.NewHandler(pool, auth.SessionEmail), agentAuth, metrics), queries, metrics}
+	if rdb != nil {
+		t.Cleanup(func() { rdb.Close() })
+	}
+	metrics := obs.NewMetrics()
+	h, stop, err := newRouter(context.Background(), env, queries, pool, rdb, metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	return &server{t: t, h: h, queries: queries, metrics: metrics}
 }
 
 // signIn makes a user and a session for them, and returns the session cookie.
@@ -79,6 +86,9 @@ func (s *server) signIn() string {
 func (s *server) do(method, path, body string, headers ...string) (int, map[string]any) {
 	s.t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	if s.ip != "" {
+		r.Header.Set("X-Forwarded-For", s.ip)
+	}
 	for i := 0; i < len(headers); i += 2 {
 		r.Header.Set(headers[i], headers[i+1])
 	}

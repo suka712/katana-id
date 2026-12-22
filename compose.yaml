@@ -1,5 +1,6 @@
-# All of KatanaID on one machine: the API, a verifier beside a pretend tool
-# named "calendar", the audit log, and everything that watches them.
+# All of KatanaID on one machine: three replicas of the API behind a load
+# balancer, a verifier beside a pretend tool named "calendar", the audit log,
+# and everything that watches them.
 #
 #   docker compose up --build -d
 #
@@ -7,7 +8,8 @@
 #   Grafana     http://localhost:3000      Jaeger    http://localhost:16686
 #   Prometheus  http://localhost:9090
 #
-# scripts/try.sh sends some traffic through it. The passwords below are for
+# scripts/try.sh sends some traffic through it; scripts/test-scale.sh kills
+# parts of it and counts who noticed. The passwords below are for
 # this stack only; its ports are open to this machine alone.
 name: katana
 
@@ -16,8 +18,16 @@ x-tracing: &tracing
   OTEL_TRACES_SAMPLER: parentbased_always_on # every request: this is a demo
 
 services:
+  lb:
+    image: nginx:1.29-alpine
+    volumes: ["./ops/nginx/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on: { server: { condition: service_started } }
+
+  # The replicas share nothing but Postgres, Redis and the signing secret.
   server:
     build: { context: server, target: server }
+    deploy: { replicas: 3 }
     environment:
       <<: *tracing
       DB_URL: postgres://katana:dev-only@postgres:5432/katana?sslmode=disable
@@ -25,11 +35,14 @@ services:
       RESEND_API_KEY: none # sign-in emails don't go out; scripts/try.sh makes a session
       ALLOWED_ORIGINS: http://localhost:5173
       ISSUER_URL: http://localhost:8080
+      TRUSTED_PROXIES: "1" # lb
+      REDIS_URL: redis://redis:6379/0
+      SIGNING_SECRET: dev-only-dev-only-dev-only-dev-only
       NATS_URL: nats://nats:4222
       METRICS_ADDR: ":9464"
-    ports: ["127.0.0.1:8080:8080"]
     depends_on:
       postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
       nats: { condition: service_healthy }
     restart: on-failure
 
@@ -37,7 +50,7 @@ services:
     build: { context: server, target: verifier }
     command:
       - -issuer=http://localhost:8080
-      - -jwks=http://server:8080/.well-known/jwks.json
+      - -jwks=http://lb:8080/.well-known/jwks.json
       - -audience=calendar
       - -nats=nats://nats:4222
       - -max-stale=30s
@@ -48,7 +61,7 @@ services:
     environment: *tracing
     volumes: ["./ops/calendar.policy:/etc/katana/calendar.policy:ro"]
     ports: ["127.0.0.1:8090:8090"]
-    depends_on: { server: { condition: service_started } }
+    depends_on: { lb: { condition: service_started } }
     restart: on-failure # until the server publishes its keys
 
   audit:
@@ -67,6 +80,13 @@ services:
     environment: { POSTGRES_USER: katana, POSTGRES_PASSWORD: dev-only, POSTGRES_DB: katana }
     volumes: ["postgres:/var/lib/postgresql/data"]
     healthcheck: { test: [CMD, pg_isready, -U, katana], interval: 2s, retries: 30 }
+
+  # Rate limits and recent revocations. Nothing in it needs to survive: limits
+  # start over, and revocations are in Postgres.
+  redis:
+    image: redis:8-alpine
+    command: [redis-server, --save, "", --maxmemory, 64mb, --maxmemory-policy, volatile-ttl]
+    healthcheck: { test: [CMD, redis-cli, ping], interval: 2s, retries: 30 }
 
   nats:
     image: nats:2.15-alpine

@@ -12,7 +12,7 @@ ID="katana-ci-$$"
 GO=(docker run --rm --network "$ID" -v "$PWD:/src:ro" -v katana-ci-go:/go -v katana-ci-gocache:/root/.cache/go-build)
 
 cleanup() {
-  docker rm -f "$ID-postgres" "$ID-clickhouse" >/dev/null 2>&1 || true
+  docker rm -f "$ID-postgres" "$ID-redis" "$ID-clickhouse" >/dev/null 2>&1 || true
   docker network rm "$ID" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -21,11 +21,13 @@ docker network create "$ID" >/dev/null
 server() {
   docker run -d --name "$ID-postgres" --network "$ID" --network-alias postgres \
     -e POSTGRES_DB=test -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17 >/dev/null
+  docker run -d --name "$ID-redis" --network "$ID" --network-alias redis redis:8-alpine >/dev/null
   docker run -d --name "$ID-clickhouse" --network "$ID" --network-alias clickhouse \
     -e CLICKHOUSE_DB=katana_test -e CLICKHOUSE_USER=katana -e CLICKHOUSE_PASSWORD=ci-only \
     clickhouse/clickhouse-server:26.11 >/dev/null
   "${GO[@]}" -w /src/server \
     -e TEST_DB_URL='postgres://postgres@postgres:5432/test?sslmode=disable' \
+    -e TEST_REDIS_URL=redis://redis:6379/0 \
     -e TEST_CLICKHOUSE_URL=http://katana:ci-only@clickhouse:8123/katana_test \
     golang:1.27 bash -euc '
       test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }

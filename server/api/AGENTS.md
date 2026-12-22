@@ -95,8 +95,9 @@ With `-max-stale 30s`, katana-verifier refuses every token (503,
 tokens that may have been revoked meanwhile. Without it, it keeps checking with
 what it has. `bench/README.md` has how fast revocations reach a fleet.
 
-A Katana server with no `NATS_URL` runs the bus inside its own process, which is
-enough for one node; several nodes share a NATS cluster. The public API at
+Replicas of the Katana server hear each other's revocations through Redis
+(`REDIS_URL`). A server with neither Redis nor `NATS_URL` runs the bus inside its
+own process, which is enough for one node. The public API at
 api.katanaid.com is one node, so for now only its own `/v1/verify` hears its
 revocations. A feed over HTTPS for verifiers outside it comes next.
 

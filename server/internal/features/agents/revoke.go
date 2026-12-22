@@ -38,19 +38,17 @@ func (h *Handler) RevokeAll(w http.ResponseWriter, r *http.Request) {
 				return invalid(fmt.Sprintf(`Send no body to revoke every agent token, or {"agent_id":"..."} for one agent's: 1 to %d letters, digits, '-', '_', '.' or ':'.`, maxNameLen))
 			}
 		}
-		user, err := h.queries.GetUserByEmail(r.Context(), email)
+		err = h.revokeNow(r.Context(), func(q *gendb.Queries) (pgtype.UUID, agenttoken.Revocation, error) {
+			user, err := q.GetUserByEmail(r.Context(), email)
+			rev := agenttoken.Revocation{Kind: agenttoken.RevokeUser, User: userID(user.ID), At: time.Now().Unix()}
+			if body.AgentID != "" {
+				rev.Kind, rev.Agent = agenttoken.RevokeAgent, body.AgentID
+			}
+			return user.ID, rev, err
+		})
 		if err != nil {
 			return internal(r.Context(), err)
 		}
-		rev := agenttoken.Revocation{Kind: agenttoken.RevokeUser, User: userID(user.ID), At: time.Now().Unix()}
-		if body.AgentID != "" {
-			rev.Kind, rev.Agent = agenttoken.RevokeAgent, body.AgentID
-		}
-		rev, _, err = record(r.Context(), h.queries, user.ID, rev)
-		if err != nil {
-			return internal(r.Context(), err)
-		}
-		h.push(rev)
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	})(w, r)
@@ -74,39 +72,48 @@ func (h *Handler) RevokeToken(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	rev := agenttoken.Revocation{Kind: agenttoken.RevokeToken, JTI: c.ID, At: c.ExpiresAt}
-	rev, fresh, err := record(r.Context(), h.queries, pgtype.UUID{Bytes: user, Valid: true}, rev)
+	err = h.revokeNow(r.Context(), func(*gendb.Queries) (pgtype.UUID, agenttoken.Revocation, error) {
+		return pgtype.UUID{Bytes: user, Valid: true}, agenttoken.Revocation{Kind: agenttoken.RevokeToken, JTI: c.ID, At: c.ExpiresAt}, nil
+	})
 	if err != nil {
 		slog.ErrorContext(r.Context(), "agents: revoke token", "err", err)
 		w.Header().Set("Retry-After", "1")
 		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "the token was not revoked; try again")
-		return
-	}
-	if fresh {
-		h.push(rev)
 	}
 }
 
-// Resync applies and publishes again every revocation of the last window,
-// after a restart: the bus may have lost them, and verifiers drop repeats.
-// It waits until the bus has stored them, so a verifier that joins once the
-// server is up can't find the stream still missing some. If the bus is down,
-// the rest go out in the background as soon as it is back.
-func (h *Handler) Resync(ctx context.Context, window time.Duration) (int, error) {
-	rows, err := h.queries.RecentRevocations(ctx, pgtype.Timestamptz{Time: time.Now().Add(-window), Valid: true})
+// Recent is the revocations recorded since a time, oldest first.
+func (h *Handler) Recent(ctx context.Context, since time.Time) ([]agenttoken.Revocation, error) {
+	rows, err := h.queries.RecentRevocations(ctx, pgtype.Timestamptz{Time: since, Valid: true})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]agenttoken.Revocation, len(rows))
+	for i, row := range rows {
+		out[i] = fromRow(row)
+	}
+	return out, nil
+}
+
+// Resync applies every revocation of the last window and publishes it on bus
+// again, after a restart: the bus may have lost them, and verifiers drop
+// repeats. It waits until the bus has stored them, so a verifier that joins
+// once the server is up can't find the stream still missing some. If the bus
+// is down, the rest go out in the background as soon as it is back.
+func (h *Handler) Resync(ctx context.Context, bus Bus, window time.Duration) (int, error) {
+	recent, err := h.Recent(ctx, time.Now().Add(-window))
 	if err != nil {
 		return 0, err
 	}
 	busDown := false
-	for _, row := range rows {
-		r := fromRow(row)
+	for _, r := range recent {
 		if err := h.verifier.Apply(r); err != nil {
 			slog.Error("agents: apply revocation", "id", r.ID, "err", err)
 			continue
 		}
 		if !busDown {
 			pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			err := h.bus.Publish(pctx, r)
+			err := bus.Publish(pctx, r)
 			cancel()
 			if err == nil {
 				continue
@@ -114,9 +121,61 @@ func (h *Handler) Resync(ctx context.Context, window time.Duration) (int, error)
 			slog.Warn("agents: resync: the bus is down; the rest go out in the background", "err", err)
 			busDown = true
 		}
-		h.bus.Send(r)
+		bus.Send(r)
 	}
-	return len(rows), nil
+	return len(recent), nil
+}
+
+// publishTimeout is how long a revocation waits for a bus that doesn't
+// answer before it goes on without it.
+const publishTimeout = 250 * time.Millisecond
+
+// revokeNow records the revocation that what returns, for the user it
+// returns, and makes it take effect: here at once, and on every other
+// verifier through the buses. A nil return means it is recorded, and on each
+// bus that could be reached; the others get it as soon as they are back.
+//
+// The buses have it before the database commits it. A crash in between leaves
+// a revocation that took effect without a record, which the caller, having
+// got no answer, makes again. The other way round, it would leave one on
+// record that other verifiers hadn't heard of.
+func (h *Handler) revokeNow(ctx context.Context, what func(*gendb.Queries) (pgtype.UUID, agenttoken.Revocation, error)) error {
+	var rev agenttoken.Revocation
+	var fresh bool
+	var late []Bus
+	err := pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
+		q := h.queries.WithTx(tx)
+		user, r, err := what(q)
+		if err != nil {
+			return err
+		}
+		if rev, fresh, err = record(ctx, q, user, r); err != nil || !fresh {
+			return err
+		}
+		for _, bus := range h.Buses {
+			pctx, cancel := context.WithTimeout(ctx, publishTimeout)
+			err := bus.Publish(pctx, rev)
+			cancel()
+			if err != nil {
+				slog.WarnContext(ctx, "agents: a bus is down; the revocation goes out in the background", "id", rev.ID, "err", err)
+				late = append(late, bus)
+			}
+		}
+		return nil
+	})
+	if err != nil || !fresh {
+		return err
+	}
+	if err := h.verifier.Apply(rev); err != nil {
+		return err
+	}
+	if h.Revoked != nil {
+		h.Revoked(rev)
+	}
+	for _, bus := range late {
+		bus.Send(rev)
+	}
+	return nil
 }
 
 // record writes the durable record and gives r its id. fresh is false when
@@ -145,21 +204,8 @@ func record(ctx context.Context, q *gendb.Queries, user pgtype.UUID, r agenttoke
 	return r, true, nil
 }
 
-// push makes the revocation take effect here at once, then sends it to every
-// other verifier.
-func (h *Handler) push(r agenttoken.Revocation) {
-	if err := h.verifier.Apply(r); err != nil {
-		slog.Error("agents: apply revocation", "id", r.ID, "err", err)
-		return
-	}
-	if h.Revoked != nil {
-		h.Revoked(r)
-	}
-	h.bus.Send(r)
-}
-
-func fromRow(row gendb.RecentRevocationsRow) agenttoken.Revocation {
-	r := agenttoken.Revocation{ID: uuidString(row.ID), Kind: row.Kind, At: row.Cutoff.Time.Unix()}
+func fromRow(row gendb.AgentRevocation) agenttoken.Revocation {
+	r := agenttoken.Revocation{ID: uuidString(row.ID), Kind: row.Kind, At: row.Cutoff.Time.Unix(), Made: row.CreatedAt.Time.UnixMilli()}
 	switch row.Kind {
 	case agenttoken.RevokeToken:
 		r.JTI = row.Target

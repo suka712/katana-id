@@ -14,6 +14,7 @@ server:
   image: golang:1.27
   services:
     - postgres:17
+    - redis:8-alpine
     - name: clickhouse/clickhouse-server:26.11
       alias: clickhouse
   variables:
@@ -21,6 +22,7 @@ server:
     POSTGRES_DB: test
     POSTGRES_HOST_AUTH_METHOD: trust
     TEST_DB_URL: postgres://postgres@postgres:5432/test?sslmode=disable
+    TEST_REDIS_URL: redis://redis:6379/0
     # A throwaway ClickHouse for the audit pipeline's tests.
     CLICKHOUSE_DB: katana_test
     CLICKHOUSE_USER: katana
@@ -121,8 +123,8 @@ server-image:
   services: [docker:28-dind]
   variables:
     IMAGE: $CI_REGISTRY_IMAGE/server:$CI_COMMIT_SHA
-  # Only when the server could have changed: a deploy restarts it, which
-  # rotates its signing keys and ends every live agent token.
+  # Only when the server could have changed: until SIGNING_SECRET is set there,
+  # a deploy makes new signing keys and ends every live agent token.
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: [server/**/*, infra/**/*, .gitlab-ci.yml]

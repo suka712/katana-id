@@ -14,6 +14,7 @@ import (
 
 	"gitlab.com/nauri/katana-id/server/agenttoken"
 	"gitlab.com/nauri/katana-id/server/audit"
+	"gitlab.com/nauri/katana-id/server/internal/limits"
 )
 
 // Metrics is one process's Prometheus metrics. Every label has a small, fixed
@@ -130,6 +131,17 @@ func (m *Metrics) BusDown(down func() time.Duration) {
 	m.reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Name: "katana_revocation_bus_down_seconds", Help: "How long the revocation bus has been unreachable; 0 while it is up.",
 	}, func() float64 { return down().Seconds() }))
+}
+
+// Limits reports what rate limits refuse, and how often Redis wasn't there to
+// count with the other replicas.
+func (m *Metrics) Limits(l *limits.Limiter) {
+	refused := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "katana_rate_limited_total", Help: "Requests refused by a rate limit, by limit.",
+	}, []string{"limit"})
+	m.reg.MustRegister(refused)
+	l.Refused = func(limit string) { refused.WithLabelValues(limit).Inc() }
+	m.counter("katana_rate_limit_alone_total", "Rate limit counts this replica made by itself because Redis didn't answer.", nil, l.Alone)
 }
 
 func (m *Metrics) counter(name, help string, labels prometheus.Labels, f func() uint64) {
