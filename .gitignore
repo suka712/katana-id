@@ -36,3 +36,8 @@ server/uploads/
 # OS
 .DS_Store
 bench/ci/
+
+# Terraform
+.terraform/
+*.tfstate*
+*.tfplan

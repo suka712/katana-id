@@ -52,7 +52,7 @@ func newServerWith(t *testing.T, env *config.Env) *server {
 	if err := db.RunMigrations(env.DatabaseURL); err != nil {
 		t.Fatal(err)
 	}
-	rdb, err := connectRedis(env.RedisURL)
+	rdb, err := connectRedis(env.RedisURL, env.RedisPassword)
 	if err != nil {
 		t.Fatal(err)
 	}
