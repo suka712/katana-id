@@ -38,9 +38,11 @@ paths:
       operationId: exchangeToken
       summary: Trade a grant for a five-minute token (RFC 8693)
       description: |
-        The scopes and the audience must fit inside the grant. The grant
-        secret is the agent's only credential, so it travels in the body and
-        nowhere else. 600 requests a minute per IP.
+        The scopes and the audience must fit inside the grant. The grant's
+        secret travels in the body and nowhere else. If the grant names a
+        workload, the secret works only together with that workload's SPIFFE
+        JWT-SVID, sent as `actor_token` and meant for this issuer. Otherwise the
+        secret is the agent's only credential. 600 requests a minute per IP.
       security: []
       requestBody:
         required: true
@@ -58,6 +60,16 @@ paths:
                   audience: calendar
                   scope: events:create
                   task_id: book-standup
+              workload:
+                summary: With a grant that names a workload
+                value:
+                  grant_type: urn:ietf:params:oauth:grant-type:token-exchange
+                  subject_token: ktg_...
+                  subject_token_type: urn:katana:token-type:grant
+                  actor_token: eyJ...
+                  actor_token_type: urn:ietf:params:oauth:token-type:jwt
+                  audience: calendar
+                  scope: events:create
       responses:
         "200":
           description: A token for this one task
@@ -68,7 +80,7 @@ paths:
         "400":
           description: >
             `invalid_request`, `unsupported_grant_type`, `invalid_grant`
-            (unknown, expired or revoked, or for another agent),
+            (unknown, expired or revoked, or for another agent or workload),
             `invalid_scope` or `invalid_target` (not covered by the grant)
           content:
             application/json:
@@ -76,6 +88,13 @@ paths:
         "429": { $ref: "#/components/responses/RateLimited" }
         "500":
           description: "`server_error`: try again"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthError" }
+        "503":
+          description: >
+            `temporarily_unavailable`: the grant names a workload, and the keys
+            of its trust domain can't be had right now
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OAuthError" }
@@ -419,8 +438,12 @@ components:
         grant_type: { type: string, const: "urn:ietf:params:oauth:grant-type:token-exchange" }
         subject_token: { type: string, description: The grant secret, pattern: "^ktg_" }
         subject_token_type: { type: string, const: "urn:katana:token-type:grant" }
-        actor_token: { type: string, description: The agent's id. It must be the one the grant names. }
-        actor_token_type: { type: string, const: "urn:katana:token-type:agent-id" }
+        actor_token:
+          type: string
+          description: The agent's id, as in the grant. If the grant names a workload, that workload's JWT-SVID instead.
+        actor_token_type:
+          type: string
+          enum: ["urn:katana:token-type:agent-id", "urn:ietf:params:oauth:token-type:jwt"]
         audience: { type: string, description: The one tool the token is for }
         scope: { type: string, description: "Space-separated, at least one" }
         task_id: { type: string, pattern: "^[A-Za-z0-9_.:-]{1,64}$", description: Made up if absent }
@@ -483,7 +506,7 @@ components:
           description: |
             Unix time. For a token, when it expires. For the others, the
             cutoff: refuse tokens whose `iat` is at or before it.
-        made: { type: integer, description: When it was recorded, in Unix milliseconds }
+        made: { type: integer, description: "When it was recorded, in Unix milliseconds" }
     Jwks:
       type: object
       required: [keys]
@@ -501,6 +524,14 @@ components:
               kid: { type: string, description: RFC 7638 thumbprint }
               use: { const: sig }
               alg: { const: EdDSA }
+    Workload:
+      type: string
+      description: >
+        The SPIFFE ID of the one workload that may use the grant. Its trust
+        domain has to be one the server trusts. Absent: whoever has the secret.
+      pattern: "^spiffe://[a-z0-9._-]+/"
+      maxLength: 512
+      examples: ["spiffe://acme.com/scheduler"]
     NewGrant:
       type: object
       additionalProperties: false
@@ -515,6 +546,7 @@ components:
           maxItems: 10
           items: { $ref: "#/components/schemas/Name" }
         days: { type: integer, minimum: 1, maximum: 90, default: 30 }
+        workload: { $ref: "#/components/schemas/Workload" }
     Grant:
       type: object
       required: [id, agent_id, scopes, audiences, prefix, created_at, expires_at]
@@ -523,6 +555,7 @@ components:
         agent_id: { $ref: "#/components/schemas/Name" }
         scopes: { type: array, items: { $ref: "#/components/schemas/Name" } }
         audiences: { type: array, items: { $ref: "#/components/schemas/Name" } }
+        workload: { $ref: "#/components/schemas/Workload" }
         prefix: { type: string, description: "Start of the secret, to tell grants apart" }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }

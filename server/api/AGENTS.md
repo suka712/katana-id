@@ -21,6 +21,10 @@ curl -b session=... -X POST https://api.katanaid.com/v1/grants \
 no new tokens, and the ones it already gave out stop working (section 4). Up to
 20 active grants per user, each 1 to 90 days.
 
+If the agent runs where [SPIFFE](https://spiffe.io) says which program is which,
+add `"workload":"spiffe://acme.com/scheduler"`. Then only that workload can use the
+grant, and the secret is worth nothing to anyone else.
+
 ## 2. The agent trades the grant for a token (RFC 8693)
 
 ```sh
@@ -33,8 +37,22 @@ curl -X POST https://api.katanaid.com/v1/token \
 ```
 
 Scopes and audience must fit inside the grant. Errors use the OAuth shape:
-`{"error":"invalid_scope","error_description":"..."}`. For now the grant
-secret is the agent's only credential; agent keys come later.
+`{"error":"invalid_scope","error_description":"..."}`.
+
+Without a workload, the grant's secret is the agent's only credential: whoever
+holds it can act as that agent. A grant that names one takes the workload's
+JWT-SVID in place of the agent's id, meant for the issuer:
+
+```sh
+SVID=$(spire-agent api fetch jwt -audience https://api.katanaid.com -output json | jq -r '.[0].svids[0].svid')
+#   ... -d actor_token=$SVID -d actor_token_type=urn:ietf:params:oauth:token-type:jwt
+```
+
+The token it gets is the same as any other. The server has to trust the trust
+domain: `SPIFFE_BUNDLES=acme.com=https://spire.acme.com:8443`, with commas between
+several, where each URL serves that domain's bundle. If its keys can't be had, the
+answer is 503 `temporarily_unavailable`, never a token. `scripts/test-spire.sh`
+tries it all with a real SPIRE.
 
 ## 3. The tool checks the token
 

@@ -18,6 +18,7 @@ import (
 	"gitlab.com/nauri/katana-id/server/internal/config"
 	"gitlab.com/nauri/katana-id/server/internal/db"
 	gendb "gitlab.com/nauri/katana-id/server/internal/db/generated"
+	"gitlab.com/nauri/katana-id/server/internal/features/agents"
 	"gitlab.com/nauri/katana-id/server/internal/obs"
 )
 
@@ -28,6 +29,7 @@ type server struct {
 	h       http.Handler
 	queries *gendb.Queries
 	metrics *obs.Metrics
+	agents  *agents.Handler
 	ip      string // where its requests come from, if set
 }
 
@@ -65,7 +67,7 @@ func newServerWith(t *testing.T, env *config.Env) *server {
 		t.Fatal(err)
 	}
 	t.Cleanup(agentAuth.close)
-	return &server{t: t, h: h, queries: queries, metrics: metrics}
+	return &server{t: t, h: h, queries: queries, metrics: metrics, agents: agentAuth.Handler}
 }
 
 // signIn makes a user and a session for them, and returns the session cookie.

@@ -36,7 +36,15 @@ type Grant struct {
 	Scopes    []string
 	Audiences []string
 	ExpiresAt time.Time
+	// Workload, if set, is the one workload that may use the grant, such as a
+	// SPIFFE ID. It has to prove itself with each exchange; the secret alone is
+	// worth nothing. See WithWorkloads.
+	Workload string
 }
+
+// ErrWorkloadUnknowable means that a workload can't be checked right now, which
+// says nothing about the token it sent.
+var ErrWorkloadUnknowable = errors.New("agenttoken: can't check workloads now")
 
 // ErrUnknownGrant means no live grant has this secret.
 var ErrUnknownGrant = errors.New("agenttoken: unknown, expired or revoked grant")
@@ -86,11 +94,13 @@ const maxTaskIDLen = 64
 //	grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 //	subject_token=<grant secret>  subject_token_type=urn:katana:token-type:grant
 //	actor_token=<agent id>        actor_token_type=urn:katana:token-type:agent-id
+//	  or, for a grant with a Workload:
+//	actor_token=<its JWT>         actor_token_type=urn:ietf:params:oauth:token-type:jwt
 //	audience=<tool>  scope=<space-separated>  task_id=<optional, made up if absent>
 //
-// and answers with a 5-minute token for that one task. The agent id is
-// matched against the grant: in this version the grant secret is the only
-// credential, so whoever holds it can act as that agent.
+// and answers with a 5-minute token for that one task. Without a Workload the
+// agent id is only matched against the grant: the secret is the one credential,
+// so whoever holds it can act as that agent.
 //
 // With WithExchangeRecorder, every answer is reported, issued or refused.
 func ExchangeHandler(iss *Issuer, grants GrantStore, opts ...ExchangeOption) http.Handler {
@@ -129,8 +139,8 @@ func ExchangeHandler(iss *Issuer, grants GrantStore, opts ...ExchangeOption) htt
 		case f.Get("subject_token_type") != TokenTypeGrant || f.Get("subject_token") == "":
 			refuse(http.StatusBadRequest, "invalid_request", "subject_token must be a grant, with subject_token_type "+TokenTypeGrant)
 			return
-		case f.Get("actor_token_type") != TokenTypeAgentID || f.Get("actor_token") == "":
-			refuse(http.StatusBadRequest, "invalid_request", "actor_token must be the agent id, with actor_token_type "+TokenTypeAgentID)
+		case f.Get("actor_token_type") != TokenTypeAgentID && f.Get("actor_token_type") != TokenTypeJWT || f.Get("actor_token") == "":
+			refuse(http.StatusBadRequest, "invalid_request", "actor_token must be the agent id, with actor_token_type "+TokenTypeAgentID+", or the workload's JWT, with "+TokenTypeJWT)
 			return
 		case len(f["audience"]) != 1 || f.Get("audience") == "":
 			refuse(http.StatusBadRequest, "invalid_target", "send exactly one audience: the tool the token is for")
@@ -164,8 +174,8 @@ func ExchangeHandler(iss *Issuer, grants GrantStore, opts ...ExchangeOption) htt
 			return
 		}
 		out.Grant, out.Audience, out.Scopes, out.Task = &grant, f.Get("audience"), scopes, task
-		if grant.AgentID != f.Get("actor_token") {
-			refuse(http.StatusBadRequest, "invalid_grant", "the grant is not for this agent")
+		if status, code, desc := checkActor(r.Context(), &grant, f.Get("actor_token"), f.Get("actor_token_type"), o.workload); status != 0 {
+			refuse(status, code, desc)
 			return
 		}
 		aud := f.Get("audience")
@@ -200,11 +210,50 @@ func ExchangeHandler(iss *Issuer, grants GrantStore, opts ...ExchangeOption) htt
 	})
 }
 
+// checkActor decides whether whoever sent this actor token may use the grant.
+// The status is 0 if so.
+func checkActor(ctx context.Context, grant *Grant, token, typ string, workload func(context.Context, string) (string, error)) (status int, code, desc string) {
+	switch {
+	case grant.Workload == "" && typ != TokenTypeAgentID:
+		return http.StatusBadRequest, "invalid_grant", "the grant names no workload: send the agent id, with actor_token_type " + TokenTypeAgentID
+	case grant.Workload == "" && token != grant.AgentID:
+		return http.StatusBadRequest, "invalid_grant", "the grant is not for this agent"
+	case grant.Workload == "":
+		return 0, "", ""
+	case typ != TokenTypeJWT:
+		return http.StatusBadRequest, "invalid_grant", "the grant is for one workload: send its JWT, with actor_token_type " + TokenTypeJWT
+	}
+	id, err := "", ErrWorkloadUnknowable
+	if workload != nil {
+		id, err = workload(ctx, token)
+	}
+	switch {
+	case errors.Is(err, ErrWorkloadUnknowable):
+		slog.ErrorContext(ctx, "token exchange: workload", "err", err)
+		return http.StatusServiceUnavailable, "temporarily_unavailable", "the workload can't be checked right now"
+	case err != nil:
+		slog.InfoContext(ctx, "token exchange: workload refused", "err", err)
+		return http.StatusBadRequest, "invalid_grant", "the actor_token is not a good JWT from a trusted workload, meant for this server"
+	case id != grant.Workload:
+		return http.StatusBadRequest, "invalid_grant", "the grant is not for this workload"
+	}
+	return 0, "", ""
+}
+
 // An ExchangeOption changes what ExchangeHandler does.
 type ExchangeOption func(*exchangeOptions)
 
 type exchangeOptions struct {
-	record func(*ExchangeOutcome)
+	record   func(*ExchangeOutcome)
+	workload func(context.Context, string) (string, error)
+}
+
+// WithWorkloads makes grants with a Workload usable. check takes the JWT an
+// agent sent to prove which workload it is, and returns that workload's name if
+// the JWT is good, from someone trusted, and meant for this server. Its error
+// is ErrWorkloadUnknowable if it can't tell.
+func WithWorkloads(check func(ctx context.Context, jwt string) (string, error)) ExchangeOption {
+	return func(o *exchangeOptions) { o.workload = check }
 }
 
 // ExchangeOutcome is how ExchangeHandler answered one request.

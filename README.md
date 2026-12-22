@@ -111,7 +111,8 @@ curl localhost:8080/v1/revoke -d token=$TOKEN
 
 [`server/api/AGENTS.md`](server/api/AGENTS.md) is the full guide.
 [`docs/why-not-spiffe.md`](docs/why-not-spiffe.md) is about what this adds to
-SPIFFE, and what it lacks without it.
+SPIFFE, and how a grant can be tied to one SPIFFE workload, so that its secret
+alone is worth nothing.
 
 > **Status:** early, built in the open. An older version is live on AWS as a
 > single node, and `api.katanaid.com` doesn't point at it yet; the setup with
