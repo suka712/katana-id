@@ -19,6 +19,7 @@ type AgentGrant struct {
 	CreatedAt  pgtype.Timestamptz
 	ExpiresAt  pgtype.Timestamptz
 	RevokedAt  pgtype.Timestamptz
+	Workload   string
 }
 
 type AgentRevocation struct {

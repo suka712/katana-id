@@ -22,6 +22,7 @@ import (
 	"gitlab.com/nauri/katana-id/server/agenttoken"
 	gendb "gitlab.com/nauri/katana-id/server/internal/db/generated"
 	"gitlab.com/nauri/katana-id/server/internal/httputil"
+	"gitlab.com/nauri/katana-id/server/internal/workload"
 )
 
 const (
@@ -44,6 +45,8 @@ type Handler struct {
 	verifier     *agenttoken.Verifier
 	// Buses take each revocation to the other verifiers.
 	Buses []Bus
+	// Workloads checks the workloads that grants name. Nil: grants can't name any.
+	Workloads *workload.Verifier
 	// Revoked, if set, hears of each revocation made here. It must not block.
 	Revoked func(agenttoken.Revocation)
 }
@@ -72,7 +75,8 @@ func (h *Handler) GrantRoutes(r chi.Router) {
 
 // Exchange is the RFC 8693 token endpoint, backed by the stored grants.
 func (h *Handler) Exchange(opts ...agenttoken.ExchangeOption) http.Handler {
-	return agenttoken.ExchangeHandler(h.issuer, h, opts...)
+	check := func(ctx context.Context, jwt string) (string, error) { return h.Workloads.Check(ctx, jwt) }
+	return agenttoken.ExchangeHandler(h.issuer, h, append(opts, agenttoken.WithWorkloads(check))...)
 }
 
 // Verify is the HTTP verify endpoint.
@@ -85,6 +89,7 @@ type grantBody struct {
 	AgentID   string    `json:"agent_id"`
 	Scopes    []string  `json:"scopes"`
 	Audiences []string  `json:"audiences"`
+	Workload  string    `json:"workload,omitempty"`
 	Prefix    string    `json:"prefix"`
 	CreatedAt time.Time `json:"created_at"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -111,6 +116,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, email string) *
 		Scopes    []string `json:"scopes"`
 		Audiences []string `json:"audiences"`
 		Days      int      `json:"days"`
+		Workload  string   `json:"workload"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
 	dec.DisallowUnknownFields()
@@ -139,6 +145,12 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, email string) *
 		return invalid(fmt.Sprintf("days is 1 to %d.", maxDays))
 	}
 
+	if body.Workload != "" {
+		if err := h.Workloads.Accepts(body.Workload); err != nil {
+			return invalid("workload: " + err.Error() + ".")
+		}
+	}
+
 	secret := agenttoken.NewGrantSecret()
 	row, err := h.insert(r.Context(), email, gendb.CreateGrantParams{
 		AgentID:    body.AgentID,
@@ -147,6 +159,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, email string) *
 		Prefix:     secret[:shownChars],
 		SecretHash: hash(secret),
 		ExpiresAt:  pgtype.Timestamptz{Time: time.Now().Add(time.Duration(days) * 24 * time.Hour), Valid: true},
+		Workload:   body.Workload,
 	})
 	if errors.Is(err, errTooMany) {
 		return httputil.NewProblem(http.StatusConflict, "grant_limit_reached", fmt.Sprintf("You can have %d active grants. Revoke one first.", maxActiveGrants))
@@ -158,7 +171,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, email string) *
 		grantBody
 		Secret string `json:"secret"`
 	}{
-		grantBody: grantBody{ID: uuidString(row.ID), AgentID: row.AgentID, Scopes: row.Scopes, Audiences: row.Audiences, Prefix: row.Prefix, CreatedAt: row.CreatedAt.Time.UTC(), ExpiresAt: row.ExpiresAt.Time.UTC()},
+		grantBody: grantBody{ID: uuidString(row.ID), AgentID: row.AgentID, Scopes: row.Scopes, Audiences: row.Audiences, Workload: row.Workload, Prefix: row.Prefix, CreatedAt: row.CreatedAt.Time.UTC(), ExpiresAt: row.ExpiresAt.Time.UTC()},
 		Secret:    secret,
 	})
 	return nil
@@ -193,7 +206,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, email string) *ht
 	}
 	grants := make([]grantBody, len(rows))
 	for i, g := range rows {
-		grants[i] = grantBody{ID: uuidString(g.ID), AgentID: g.AgentID, Scopes: g.Scopes, Audiences: g.Audiences, Prefix: g.Prefix, CreatedAt: g.CreatedAt.Time.UTC(), ExpiresAt: g.ExpiresAt.Time.UTC()}
+		grants[i] = grantBody{ID: uuidString(g.ID), AgentID: g.AgentID, Scopes: g.Scopes, Audiences: g.Audiences, Workload: g.Workload, Prefix: g.Prefix, CreatedAt: g.CreatedAt.Time.UTC(), ExpiresAt: g.ExpiresAt.Time.UTC()}
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"grants": grants})
 	return nil
@@ -241,6 +254,7 @@ func (h *Handler) LookupGrant(ctx context.Context, secret string) (agenttoken.Gr
 		Scopes:    row.Scopes,
 		Audiences: row.Audiences,
 		ExpiresAt: row.ExpiresAt.Time,
+		Workload:  row.Workload,
 	}, nil
 }
 

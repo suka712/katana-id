@@ -18,6 +18,7 @@ const (
 	RedisURL       = "REDIS_URL"
 	RedisPassword  = "REDIS_PASSWORD"
 	SigningSecret  = "SIGNING_SECRET"
+	SPIFFEBundles  = "SPIFFE_BUNDLES"
 )
 
 type Env struct {
@@ -47,6 +48,10 @@ type Env struct {
 	// random characters. Needed with RedisURL. Empty: random keys, gone when
 	// the process stops.
 	SigningSecret string
+	// SPIFFEBundles is optional: whose workloads grants may name, as
+	// "acme.com=https://spire.acme.com:8443" with commas in between. Each URL
+	// serves that trust domain's bundle.
+	SPIFFEBundles string
 }
 
 func LoadEnv() *Env {
@@ -93,6 +98,7 @@ func LoadEnv() *Env {
 		RedisURL:       os.Getenv(RedisURL),
 		RedisPassword:  os.Getenv(RedisPassword),
 		SigningSecret:  os.Getenv(SigningSecret),
+		SPIFFEBundles:  os.Getenv(SPIFFEBundles),
 	}
 }
 

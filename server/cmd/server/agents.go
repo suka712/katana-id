@@ -18,6 +18,7 @@ import (
 	"gitlab.com/nauri/katana-id/server/internal/httputil"
 	"gitlab.com/nauri/katana-id/server/internal/natsembed"
 	"gitlab.com/nauri/katana-id/server/internal/obs"
+	"gitlab.com/nauri/katana-id/server/internal/workload"
 	"gitlab.com/nauri/katana-id/server/revbus"
 )
 
@@ -73,6 +74,12 @@ func newAgentAuth(ctx context.Context, env *config.Env, pool *pgxpool.Pool, rdb 
 		}
 	}()
 
+	if env.SPIFFEBundles != "" {
+		h.Workloads, err = workload.New(ctx, env.IssuerURL, env.SPIFFEBundles)
+		if err != nil {
+			return agentAuth{}, fmt.Errorf("SPIFFE_BUNDLES: %w", err)
+		}
+	}
 	if rdb != nil {
 		replicas := revbus.NewRedis(rdb)
 		closers = append(closers, flush(replicas.Close))

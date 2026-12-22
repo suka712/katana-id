@@ -73,9 +73,9 @@ func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) (Cre
 }
 
 const createGrant = `-- name: CreateGrant :one
-INSERT INTO agent_grants (user_id, agent_id, scopes, audiences, prefix, secret_hash, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, agent_id, scopes, audiences, prefix, created_at, expires_at
+INSERT INTO agent_grants (user_id, agent_id, scopes, audiences, prefix, secret_hash, expires_at, workload)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id, agent_id, scopes, audiences, prefix, created_at, expires_at, workload
 `
 
 type CreateGrantParams struct {
@@ -86,6 +86,7 @@ type CreateGrantParams struct {
 	Prefix     string
 	SecretHash []byte
 	ExpiresAt  pgtype.Timestamptz
+	Workload   string
 }
 
 type CreateGrantRow struct {
@@ -96,6 +97,7 @@ type CreateGrantRow struct {
 	Prefix    string
 	CreatedAt pgtype.Timestamptz
 	ExpiresAt pgtype.Timestamptz
+	Workload  string
 }
 
 func (q *Queries) CreateGrant(ctx context.Context, arg CreateGrantParams) (CreateGrantRow, error) {
@@ -107,6 +109,7 @@ func (q *Queries) CreateGrant(ctx context.Context, arg CreateGrantParams) (Creat
 		arg.Prefix,
 		arg.SecretHash,
 		arg.ExpiresAt,
+		arg.Workload,
 	)
 	var i CreateGrantRow
 	err := row.Scan(
@@ -117,6 +120,7 @@ func (q *Queries) CreateGrant(ctx context.Context, arg CreateGrantParams) (Creat
 		&i.Prefix,
 		&i.CreatedAt,
 		&i.ExpiresAt,
+		&i.Workload,
 	)
 	return i, err
 }
@@ -266,7 +270,7 @@ func (q *Queries) GetActiveAPIKey(ctx context.Context, keyHash []byte) (GetActiv
 }
 
 const getLiveGrant = `-- name: GetLiveGrant :one
-SELECT id, user_id, agent_id, scopes, audiences, expires_at FROM agent_grants
+SELECT id, user_id, agent_id, scopes, audiences, expires_at, workload FROM agent_grants
 WHERE secret_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
 `
 
@@ -277,6 +281,7 @@ type GetLiveGrantRow struct {
 	Scopes    []string
 	Audiences []string
 	ExpiresAt pgtype.Timestamptz
+	Workload  string
 }
 
 func (q *Queries) GetLiveGrant(ctx context.Context, secretHash []byte) (GetLiveGrantRow, error) {
@@ -289,6 +294,7 @@ func (q *Queries) GetLiveGrant(ctx context.Context, secretHash []byte) (GetLiveG
 		&i.Scopes,
 		&i.Audiences,
 		&i.ExpiresAt,
+		&i.Workload,
 	)
 	return i, err
 }
@@ -380,7 +386,7 @@ func (q *Queries) ListAPIKeys(ctx context.Context, email string) ([]ListAPIKeysR
 }
 
 const listGrants = `-- name: ListGrants :many
-SELECT g.id, g.agent_id, g.scopes, g.audiences, g.prefix, g.created_at, g.expires_at
+SELECT g.id, g.agent_id, g.scopes, g.audiences, g.prefix, g.created_at, g.expires_at, g.workload
 FROM agent_grants g JOIN users u ON u.id = g.user_id
 WHERE u.email = $1 AND g.revoked_at IS NULL AND g.expires_at > NOW()
 ORDER BY g.created_at DESC
@@ -394,6 +400,7 @@ type ListGrantsRow struct {
 	Prefix    string
 	CreatedAt pgtype.Timestamptz
 	ExpiresAt pgtype.Timestamptz
+	Workload  string
 }
 
 func (q *Queries) ListGrants(ctx context.Context, email string) ([]ListGrantsRow, error) {
@@ -413,6 +420,7 @@ func (q *Queries) ListGrants(ctx context.Context, email string) ([]ListGrantsRow
 			&i.Prefix,
 			&i.CreatedAt,
 			&i.ExpiresAt,
+			&i.Workload,
 		); err != nil {
 			return nil, err
 		}

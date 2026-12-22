@@ -49,7 +49,8 @@ CREATE TABLE agent_grants (
   secret_hash BYTEA NOT NULL UNIQUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   expires_at TIMESTAMPTZ NOT NULL,
-  revoked_at TIMESTAMPTZ
+  revoked_at TIMESTAMPTZ,
+  workload TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE agent_revocations (
