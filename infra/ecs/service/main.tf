@@ -1,5 +1,5 @@
-# The API server on ECS Fargate: what changes with each deploy. CI applies it
-# (the deploy job); everything it stands on is in ../foundation.
+# The API server on ECS Fargate: what changes with each deploy. CI could
+# apply it (../foundation has a role for that); everything it stands on is in ../foundation.
 
 data "aws_ssm_parameter" "foundation" {
   name = "/katana/service"

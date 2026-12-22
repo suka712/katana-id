@@ -11,7 +11,7 @@ resource "aws_cloudwatch_log_group" "server" {
 # state, so CI never has to see that.
 resource "aws_ssm_parameter" "service" {
   name        = "/katana/service"
-  description = "For infra/service: where the server runs"
+  description = "For infra/ecs/service: where the server runs"
   type        = "String"
   value = jsonencode({
     cluster        = aws_ecs_cluster.katana.name

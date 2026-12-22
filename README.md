@@ -131,7 +131,7 @@ curl localhost:8080/v1/revoke -d token=$TOKEN
 | `server/cmd/katana-bench` | Load generators for the benchmarks |
 | `bench/` | How everything was measured, and every result |
 | `ops/` | Replicas and the load balancer; logs, metrics, traces, alerts |
-| `infra/` | Terraform for AWS |
+| `infra/` | Where it runs: one AWS server, in Terraform, and how to deploy to it |
 | `client/` | The site: React, TypeScript, Vite, Tailwind CSS |
 
 ## Development

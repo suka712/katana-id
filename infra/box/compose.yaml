@@ -1,0 +1,44 @@
+# What runs on the box: three replicas of the API behind nginx, and Redis. The
+# database is on Neon. deploy.sh puts this in /opt/katana; roll.sh starts it.
+name: katana
+
+x-server: &server
+  image: registry.gitlab.com/nauri/katana-id/server:${TAG:?a commit SHA}
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges]
+  env_file: [/etc/katana/given.env, /etc/katana/signing.env]
+  environment:
+    PORT: "8080"
+    ALLOWED_ORIGINS: https://katanaid.com,https://www.katanaid.com
+    ISSUER_URL: https://api.katanaid.com
+    TRUSTED_PROXIES: "1" # lb
+    REDIS_URL: redis://redis:6379/0
+    GOMEMLIMIT: 130MiB
+  mem_limit: 160m
+  stop_grace_period: 20s # the server finishes its requests in 10 s
+  restart: always
+
+services:
+  server1: *server
+  server2: *server
+  server3: *server
+
+  lb:
+    image: nginx:1.30-alpine
+    command: [nginx, -c, /etc/nginx/katana/nginx.conf, -g, daemon off;]
+    volumes: ["./nginx:/etc/nginx/katana:ro", "acme:/var/lib/acme"]
+    ports: ["80:80", "443:443"]
+    mem_limit: 64m
+    restart: always
+
+  # Rate limits and recent revocations. Nothing in it needs to survive: limits
+  # start over, and revocations are in Postgres. Only this network reaches it.
+  redis:
+    image: redis:8-alpine
+    command: [sh, -c, 'exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --maxmemory 64mb --maxmemory-policy volatile-ttl']
+    env_file: [/etc/katana/redis.env]
+    mem_limit: 96m
+    restart: always
+
+volumes: { acme: {} }
