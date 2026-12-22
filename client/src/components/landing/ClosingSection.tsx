@@ -1,53 +1,54 @@
 import { Link } from "react-router-dom";
-import { ArrowUpRight } from "lucide-react";
-import { FrozenBladeImage } from "./FrozenBladeImage";
+
+const LINK = "transition-colors hover:text-white";
 
 export const ClosingSection = () => (
-  <section className="relative overflow-hidden bg-[#040406] py-32 sm:py-44">
-    {/* Panoramic Indigo-Amethyst spread-out signature emerging softly from pitch black */}
+  <section aria-labelledby="closing-title" className="relative bg-[#040406] pb-[270px] pt-28 md:pb-[350px] md:pt-36">
+    {/* A picture of the hero's blades at full size, cut off by the footer. The rest glows through its glass. */}
     <div
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0"
+      className="pointer-events-none absolute inset-x-0 top-[calc(100%-240px)] h-[480px] overflow-hidden md:top-[calc(100%-320px)] md:h-[640px]"
       style={{
-        maskImage:
-          "radial-gradient(76% 66% at 50% 50%, black 22%, rgba(0,0,0,0.48) 64%, transparent 100%)",
-        WebkitMaskImage:
-          "radial-gradient(76% 66% at 50% 50%, black 22%, rgba(0,0,0,0.48) 64%, transparent 100%)",
+        maskImage: "linear-gradient(180deg, transparent, black 16%, black 75%, transparent)",
+        WebkitMaskImage: "linear-gradient(180deg, transparent, black 16%, black 75%, transparent)",
       }}
     >
-      <FrozenBladeImage
-        variant="closing"
-        className="opacity-68"
-        imgClassName="scale-110 brightness-[0.94]"
+      <img
+        src="/hero-blades.webp"
+        alt=""
+        width={1440}
+        height={1000}
+        loading="lazy"
+        style={{
+          maskImage: "linear-gradient(90deg, transparent, black 14%, black 86%, transparent)",
+          WebkitMaskImage: "linear-gradient(90deg, transparent, black 14%, black 86%, transparent)",
+        }}
+        className="absolute left-1/2 top-0 h-auto w-[860px] max-w-none -translate-x-1/2 md:w-[1150px]"
       />
     </div>
 
-    <div className="relative z-10 mx-auto max-w-[680px] px-5 text-center sm:px-8">
-      <h2 className="font-display text-[clamp(2.15rem,4.8vw,3.4rem)] font-medium leading-[1.06] tracking-[-0.036em] text-white">
+    <div className="relative mx-auto flex max-w-[760px] flex-col items-center px-5 text-center">
+      <h2
+        id="closing-title"
+        className="text-balance font-display text-[38px] font-normal leading-[1.08] tracking-[-0.035em] text-white sm:text-[56px]"
+      >
         Ship agents without handing over the keys.
       </h2>
-      <p className="mx-auto mt-4 max-w-[440px] text-[15.5px] leading-[1.6] text-[#B3BBD0]">
-        Open-source Go verifier, compiled policies, and instant fleet revocation.
-      </p>
-
-      <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
-        <Link
-          to="/signin"
-          className="inline-flex h-11 items-center rounded-xl border border-black/35 bg-gradient-to-b from-white to-[#E6E9EF] px-6 text-[14.5px] font-medium text-[#090B10] shadow-[0_2px_10px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.95)] transition-all hover:from-white hover:to-white"
-        >
-          Get started
-        </Link>
-
-        <a
-          href="https://gitlab.com/nauri/katana-id/-/blob/main/server/api/AGENTS.md"
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex h-11 items-center gap-1.5 rounded-xl px-4 text-[14.5px] font-medium text-[#C8D0E0] transition-colors hover:text-white"
-        >
-          Read API guide
-          <ArrowUpRight className="size-4 text-[#8B95AA]" aria-hidden="true" />
+      <Link
+        to="/signin"
+        className="mt-10 inline-flex h-10 items-center rounded-lg border border-black/35 bg-gradient-to-b from-white to-[#E6E9EF] px-5 text-[14px] font-medium text-[#090B10] shadow-[0_2px_8px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.95)] transition-all hover:from-white hover:to-white"
+      >
+        Get started
+      </Link>
+      <p className="mt-6 flex items-center gap-3 font-mono text-[12.5px] text-white/65">
+        <a href="https://gitlab.com/nauri/katana-id/-/blob/main/server/api/AGENTS.md" target="_blank" rel="noreferrer" className={LINK}>
+          Read the docs
         </a>
-      </div>
+        <span aria-hidden="true" className="h-3 w-px bg-white/40" />
+        <a href="https://gitlab.com/nauri/katana-id" target="_blank" rel="noreferrer" className={LINK}>
+          View the source
+        </a>
+      </p>
     </div>
   </section>
 );

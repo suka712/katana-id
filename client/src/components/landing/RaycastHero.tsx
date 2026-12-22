@@ -74,7 +74,7 @@ export const RaycastHero = () => {
 
         {/* Clean Raycast-style floating dark-glass capsule */}
         <a
-          href="#integrate"
+          href="#how-it-works"
           className="group relative mt-14 inline-flex items-center gap-3.5 rounded-2xl border border-white/[0.13] bg-[#090B10]/74 px-4 py-3 text-left shadow-[0_18px_48px_-12px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.09)] backdrop-blur-xl transition-all hover:border-white/[0.24] hover:bg-[#0D1017]/84"
         >
           <span

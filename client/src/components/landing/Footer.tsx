@@ -4,22 +4,21 @@ import { KatanaWordmark } from "@/components/brand/KatanaMark";
 const linkCls = "text-[13px] text-[#7D8596] transition-colors hover:text-white";
 
 export const Footer = () => (
-  <footer className="border-t border-white/[0.06] bg-[#040406]">
+  <footer className="relative border-t border-white/[0.1] bg-[#040406]/75 backdrop-blur-[48px]">
     <div className="mx-auto max-w-[1060px] px-5 py-14 sm:px-8">
       <div className="grid grid-cols-2 gap-10 md:grid-cols-12">
         <div className="col-span-2 md:col-span-5">
           <KatanaWordmark />
           <p className="mt-3.5 max-w-[260px] text-[13px] leading-[1.6] text-[#666F82]">
-            Short-lived tokens, compiled policies, and instant revocation for autonomous agents.
+            Short-lived tokens, policies and revocation for AI agents that act for your users.
           </p>
         </div>
 
         <div className="md:col-span-2 md:col-start-7">
           <p className="text-[12.5px] font-medium text-white/90">Product</p>
           <ul className="mt-3.5 space-y-2.5">
-            <li><a href="#integrate" className={linkCls}>Integrate</a></li>
-            <li><a href="#tracing" className={linkCls}>Tracing</a></li>
-            <li><a href="#use-cases" className={linkCls}>Use Cases</a></li>
+            <li><a href="#use-cases" className={linkCls}>Use cases</a></li>
+            <li><a href="#how-it-works" className={linkCls}>How it works</a></li>
           </ul>
         </div>
 
@@ -33,7 +32,7 @@ export const Footer = () => (
                 rel="noreferrer"
                 className={linkCls}
               >
-                API Guide
+                API guide
               </a>
             </li>
             <li>
@@ -53,7 +52,7 @@ export const Footer = () => (
                 rel="noreferrer"
                 className={linkCls}
               >
-                Policy Spec
+                Policy language
               </a>
             </li>
           </ul>
@@ -99,7 +98,6 @@ export const Footer = () => (
 
       <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-white/[0.05] pt-7 text-[12px] text-[#555E70] sm:flex-row sm:items-center">
         <p>© 2026 KatanaID</p>
-        <p className="font-mono text-[11px]">RFC 8693 · Ed25519 · NATS · ClickHouse</p>
       </div>
     </div>
   </footer>

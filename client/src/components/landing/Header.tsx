@@ -3,9 +3,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { KatanaWordmark } from "@/components/brand/KatanaMark";
 
 const NAV_LINKS = [
-  { label: "Integrate", href: "#integrate" },
-  { label: "Tracing", href: "#tracing" },
-  { label: "Use Cases", href: "#use-cases" },
+  { label: "Use cases", href: "#use-cases" },
+  { label: "How it works", href: "#how-it-works" },
   {
     label: "Docs",
     href: "https://gitlab.com/nauri/katana-id/-/blob/main/server/api/AGENTS.md",

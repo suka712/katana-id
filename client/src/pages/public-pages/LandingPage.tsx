@@ -1,9 +1,7 @@
 import { Header } from "@/components/landing/Header";
 import { RaycastHero } from "@/components/landing/RaycastHero";
-import { IntegrateSection } from "@/components/landing/IntegrateSection";
-import { WorkloadsReel } from "@/components/landing/WorkloadsReel";
-import { ScaleGrid } from "@/components/landing/ScaleGrid";
-import { TracingSplit } from "@/components/landing/TracingSplit";
+import { UseCaseCards } from "@/components/landing/UseCaseCards";
+import { DeveloperSection } from "@/components/landing/DeveloperSection";
 import { ClosingSection } from "@/components/landing/ClosingSection";
 import { Footer } from "@/components/landing/Footer";
 
@@ -21,10 +19,8 @@ const LandingPage = () => {
 
       <main>
         <RaycastHero />
-        <IntegrateSection />
-        <WorkloadsReel />
-        <ScaleGrid />
-        <TracingSplit />
+        <DeveloperSection />
+        <UseCaseCards />
         <ClosingSection />
       </main>
 
