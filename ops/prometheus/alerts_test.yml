@@ -1,0 +1,62 @@
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - name: slow checks page, fast ones don't
+    interval: 1m
+    input_series:
+      # 100 checks a second. On "slow" 5% take over 2 ms, on "fast" none do.
+      - { series: 'katana_verify_duration_seconds_bucket{job="slow",le="0.002"}', values: "0+5700x20" }
+      - { series: 'katana_verify_duration_seconds_bucket{job="slow",le="0.005"}', values: "0+6000x20" }
+      - { series: 'katana_verify_duration_seconds_bucket{job="slow",le="+Inf"}', values: "0+6000x20" }
+      - { series: 'katana_verify_duration_seconds_count{job="slow"}', values: "0+6000x20" }
+      - { series: 'katana_verify_duration_seconds_bucket{job="fast",le="0.00001"}', values: "0+6000x20" }
+      - { series: 'katana_verify_duration_seconds_bucket{job="fast",le="+Inf"}', values: "0+6000x20" }
+      - { series: 'katana_verify_duration_seconds_count{job="fast"}', values: "0+6000x20" }
+    alert_rule_test:
+      - eval_time: 3m # not yet: it must last 5 minutes
+        alertname: VerifySlow
+      - eval_time: 15m
+        alertname: VerifySlow
+        exp_alerts:
+          - exp_labels: { severity: page, job: slow }
+            exp_annotations: { summary: "slow: verify p99 is 4.4ms, over 2 ms" }
+  - name: a lost bus pages
+    interval: 1m
+    input_series:
+      - { series: 'katana_revocation_bus_down_seconds{job="katana-verifier",instance="gone"}', values: "0 0 60 120 180 240" }
+      - { series: 'katana_revocation_bus_down_seconds{job="katana-verifier",instance="fine"}', values: "0x5" }
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: RevocationsLate
+      - eval_time: 5m
+        alertname: RevocationsLate
+        exp_alerts:
+          - exp_labels: { severity: page, job: katana-verifier, instance: gone }
+            exp_annotations: { summary: "gone: revocations are over 1 s late, or the bus has been gone over 10 s" }
+  - name: late revocations page
+    interval: 1m
+    input_series:
+      - { series: 'katana_revocation_lag_seconds_bucket{job="katana-verifier",instance="late",le="1"}', values: "0x10" }
+      - { series: 'katana_revocation_lag_seconds_bucket{job="katana-verifier",instance="late",le="2.5"}', values: "0+60x10" }
+      - { series: 'katana_revocation_lag_seconds_bucket{job="katana-verifier",instance="late",le="+Inf"}', values: "0+60x10" }
+      - { series: 'katana_revocation_lag_seconds_bucket{job="katana-verifier",instance="prompt",le="0.01"}', values: "0+60x10" }
+      - { series: 'katana_revocation_lag_seconds_bucket{job="katana-verifier",instance="prompt",le="+Inf"}', values: "0+60x10" }
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: RevocationsLate
+        exp_alerts:
+          - exp_labels: { severity: page, job: katana-verifier, instance: late }
+            exp_annotations: { summary: "late: revocations are over 1 s late, or the bus has been gone over 10 s" }
+  - name: any dropped audit event pages
+    interval: 1m
+    input_series:
+      - { series: 'katana_audit_events_total{state="dropped",instance="a"}', values: "0 0 0 5 5 5" }
+      - { series: 'katana_audit_events_total{state="published",instance="a"}', values: "0+100x5" }
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AuditEventsLost
+      - eval_time: 5m
+        alertname: AuditEventsLost
+        exp_alerts:
+          - exp_labels: { severity: page, instance: a }
+            exp_annotations: { summary: "a dropped 5 audit events in 10 minutes" }

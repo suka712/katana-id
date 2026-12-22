@@ -6,7 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -91,83 +91,102 @@ const maxTaskIDLen = 64
 // and answers with a 5-minute token for that one task. The agent id is
 // matched against the grant: in this version the grant secret is the only
 // credential, so whoever holds it can act as that agent.
-func ExchangeHandler(iss *Issuer, grants GrantStore) http.Handler {
+//
+// With WithExchangeRecorder, every answer is reported, issued or refused.
+func ExchangeHandler(iss *Issuer, grants GrantStore, opts ...ExchangeOption) http.Handler {
+	var o exchangeOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		out := ExchangeOutcome{Request: r}
+		answered := func(code string) {
+			if o.record != nil {
+				out.Code = code
+				o.record(&out)
+			}
+		}
+		refuse := func(status int, code, desc string) {
+			oauthError(w, status, code, desc)
+			answered(code)
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
-			oauthError(w, http.StatusMethodNotAllowed, "invalid_request", "use POST")
+			refuse(http.StatusMethodNotAllowed, "invalid_request", "use POST")
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 		if err := r.ParseForm(); err != nil {
-			oauthError(w, http.StatusBadRequest, "invalid_request", "send the parameters as application/x-www-form-urlencoded")
+			refuse(http.StatusBadRequest, "invalid_request", "send the parameters as application/x-www-form-urlencoded")
 			return
 		}
 		f := r.PostForm
 		switch {
 		case f.Get("grant_type") != GrantTypeTokenExchange:
-			oauthError(w, http.StatusBadRequest, "unsupported_grant_type", "grant_type must be "+GrantTypeTokenExchange)
+			refuse(http.StatusBadRequest, "unsupported_grant_type", "grant_type must be "+GrantTypeTokenExchange)
 			return
 		case f.Get("subject_token_type") != TokenTypeGrant || f.Get("subject_token") == "":
-			oauthError(w, http.StatusBadRequest, "invalid_request", "subject_token must be a grant, with subject_token_type "+TokenTypeGrant)
+			refuse(http.StatusBadRequest, "invalid_request", "subject_token must be a grant, with subject_token_type "+TokenTypeGrant)
 			return
 		case f.Get("actor_token_type") != TokenTypeAgentID || f.Get("actor_token") == "":
-			oauthError(w, http.StatusBadRequest, "invalid_request", "actor_token must be the agent id, with actor_token_type "+TokenTypeAgentID)
+			refuse(http.StatusBadRequest, "invalid_request", "actor_token must be the agent id, with actor_token_type "+TokenTypeAgentID)
 			return
 		case len(f["audience"]) != 1 || f.Get("audience") == "":
-			oauthError(w, http.StatusBadRequest, "invalid_target", "send exactly one audience: the tool the token is for")
+			refuse(http.StatusBadRequest, "invalid_target", "send exactly one audience: the tool the token is for")
 			return
 		}
 		if t := f.Get("requested_token_type"); t != "" && t != TokenTypeAccessToken && t != TokenTypeJWT {
-			oauthError(w, http.StatusBadRequest, "invalid_request", "this issuer only issues access tokens")
+			refuse(http.StatusBadRequest, "invalid_request", "this issuer only issues access tokens")
 			return
 		}
 		scopes := strings.Fields(f.Get("scope"))
 		if len(scopes) == 0 {
-			oauthError(w, http.StatusBadRequest, "invalid_scope", "ask for at least one scope")
+			refuse(http.StatusBadRequest, "invalid_scope", "ask for at least one scope")
 			return
 		}
 		task := f.Get("task_id")
 		if task == "" {
 			task = "task_" + rand.Text()
 		} else if !validTaskID(task) {
-			oauthError(w, http.StatusBadRequest, "invalid_request", "task_id is up to 64 letters, digits, '-', '_', '.' or ':'")
+			refuse(http.StatusBadRequest, "invalid_request", "task_id is up to 64 letters, digits, '-', '_', '.' or ':'")
 			return
 		}
 
 		grant, err := grants.LookupGrant(r.Context(), f.Get("subject_token"))
 		if errors.Is(err, ErrUnknownGrant) {
-			oauthError(w, http.StatusBadRequest, "invalid_grant", "the grant is unknown, expired or revoked")
+			refuse(http.StatusBadRequest, "invalid_grant", "the grant is unknown, expired or revoked")
 			return
 		}
 		if err != nil {
-			log.Printf("token exchange: grant lookup: %v", err)
-			oauthError(w, http.StatusInternalServerError, "server_error", "try again")
+			slog.ErrorContext(r.Context(), "token exchange: grant lookup", "err", err)
+			refuse(http.StatusInternalServerError, "server_error", "try again")
 			return
 		}
+		out.Grant, out.Audience, out.Scopes, out.Task = &grant, f.Get("audience"), scopes, task
 		if grant.AgentID != f.Get("actor_token") {
-			oauthError(w, http.StatusBadRequest, "invalid_grant", "the grant is not for this agent")
+			refuse(http.StatusBadRequest, "invalid_grant", "the grant is not for this agent")
 			return
 		}
 		aud := f.Get("audience")
 		if !slices.Contains(grant.Audiences, aud) {
-			oauthError(w, http.StatusBadRequest, "invalid_target", "the grant doesn't cover this audience")
+			refuse(http.StatusBadRequest, "invalid_target", "the grant doesn't cover this audience")
 			return
 		}
 		for _, s := range scopes {
 			if !slices.Contains(grant.Scopes, s) {
-				oauthError(w, http.StatusBadRequest, "invalid_scope", "the grant doesn't cover scope "+s)
+				refuse(http.StatusBadRequest, "invalid_scope", "the grant doesn't cover scope "+s)
 				return
 			}
 		}
 
 		tok, c, err := iss.Issue(Request{UserID: grant.UserID, AgentID: grant.AgentID, Audience: aud, Scopes: scopes, TaskID: task, GrantID: grant.ID})
 		if err != nil {
-			log.Printf("token exchange: issue: %v", err)
-			oauthError(w, http.StatusInternalServerError, "server_error", "try again")
+			slog.ErrorContext(r.Context(), "token exchange: issue", "err", err)
+			refuse(http.StatusInternalServerError, "server_error", "try again")
 			return
 		}
+		out.Claims = &c
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"access_token":      tok,
@@ -177,7 +196,36 @@ func ExchangeHandler(iss *Issuer, grants GrantStore) http.Handler {
 			"scope":             c.Scope,
 			"task_id":           c.TaskID,
 		})
+		answered("ok")
 	})
+}
+
+// An ExchangeOption changes what ExchangeHandler does.
+type ExchangeOption func(*exchangeOptions)
+
+type exchangeOptions struct {
+	record func(*ExchangeOutcome)
+}
+
+// ExchangeOutcome is how ExchangeHandler answered one request.
+type ExchangeOutcome struct {
+	Request *http.Request
+	// Grant is nil when no live grant was found. Then the fields below it are
+	// empty too: nothing the caller sent has been checked.
+	Grant    *Grant
+	Claims   *Claims // the issued token's; nil when refused
+	Audience string
+	Scopes   []string // asked for
+	Task     string
+	// Code is "ok", or the OAuth error the client got, such as
+	// "invalid_grant" or "invalid_scope".
+	Code string
+}
+
+// WithExchangeRecorder calls record after every answer. It runs on the
+// request path, so it must not block.
+func WithExchangeRecorder(record func(*ExchangeOutcome)) ExchangeOption {
+	return func(o *exchangeOptions) { o.record = record }
 }
 
 func validTaskID(s string) bool {

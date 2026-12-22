@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"math"
 	"net/http"
 	"regexp"
@@ -136,14 +136,14 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	n, p := h.lookup(r)
 	if p != nil {
-		p.Write(w, httputil.NewRequestID())
+		p.Write(w, httputil.RequestID(r))
 		return
 	}
 	httputil.WriteJSON(w, http.StatusOK, n.Descriptor())
 }
 
 func (h *Handler) Normalize(w http.ResponseWriter, r *http.Request) {
-	id := httputil.NewRequestID()
+	id := httputil.RequestID(r)
 	res, p := h.single(w, r, id)
 	if p != nil {
 		p.Write(w, id)
@@ -176,7 +176,7 @@ func (h *Handler) single(w http.ResponseWriter, r *http.Request, requestID strin
 }
 
 func (h *Handler) Batch(w http.ResponseWriter, r *http.Request) {
-	id := httputil.NewRequestID()
+	id := httputil.RequestID(r)
 	res, p := h.batch(w, r, id)
 	if p != nil {
 		p.Write(w, id)
@@ -240,7 +240,7 @@ func (h *Handler) open(r *http.Request) (Normalizer, caller, *httputil.Problem) 
 			return nil, caller{}, unauthorized()
 		}
 		if err != nil {
-			log.Printf("API key lookup: %v", err)
+			slog.ErrorContext(r.Context(), "API key lookup", "err", err)
 			return nil, caller{}, httputil.NewProblem(http.StatusInternalServerError, "internal", "Something went wrong.")
 		}
 		return n, caller{key: &key}, nil
@@ -281,7 +281,7 @@ func run(ctx context.Context, n Normalizer, req Request, requestID string) (*res
 		if errors.As(err, &bad) {
 			return nil, invalid(bad.Detail)
 		}
-		log.Printf("normalize %s %s: %v", n.Descriptor().ID, requestID, err)
+		slog.ErrorContext(ctx, "normalize", "normalizer", n.Descriptor().ID, "err", err)
 		return nil, httputil.NewProblem(http.StatusInternalServerError, "internal", "Something went wrong.")
 	}
 	d := n.Descriptor()

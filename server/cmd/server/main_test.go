@@ -21,6 +21,7 @@ import (
 	gendb "gitlab.com/nauri/katana-id/server/internal/db/generated"
 	"gitlab.com/nauri/katana-id/server/internal/features/apikeys"
 	authpkg "gitlab.com/nauri/katana-id/server/internal/features/auth"
+	"gitlab.com/nauri/katana-id/server/internal/obs"
 )
 
 const issuerURL = "https://katana.test"
@@ -29,6 +30,7 @@ type server struct {
 	t       *testing.T
 	h       http.Handler
 	queries *gendb.Queries
+	metrics *obs.Metrics
 }
 
 // newServer builds the real router. It needs a disposable Postgres in TEST_DB_URL; CI sets it.
@@ -50,12 +52,13 @@ func newServerOnBus(t *testing.T, natsURL string) *server {
 	}
 	auth := authpkg.NewHandler(queries, resend.NewClient("re_test"))
 	env := &config.Env{IssuerURL: issuerURL}
-	agentAuth, err := newAgentAuth(context.Background(), pool, auth.SessionEmail, issuerURL, natsURL)
+	metrics := obs.NewMetrics()
+	agentAuth, err := newAgentAuth(context.Background(), pool, auth.SessionEmail, issuerURL, natsURL, metrics)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(agentAuth.close)
-	return &server{t, newRouter(env, auth, apikeys.NewHandler(pool, auth.SessionEmail), agentAuth), queries}
+	return &server{t, newRouter(env, auth, apikeys.NewHandler(pool, auth.SessionEmail), agentAuth, metrics), queries, metrics}
 }
 
 // signIn makes a user and a session for them, and returns the session cookie.

@@ -1,0 +1,7 @@
+# What the demo calendar lets a good token do. See server/policy/doc.go.
+allow events.create, events.update
+  if resource.calendar == user
+  and "events:write" in scopes
+
+allow events.read if resource.calendar == user
+deny events.* if resource.locked == true

@@ -14,7 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -98,7 +98,7 @@ func (p *Publisher) Send(r agenttoken.Revocation) bool {
 	case p.queue <- r:
 		return true
 	default:
-		log.Printf("revbus: queue full, revocation %s not sent; it goes out again on the next restart", r.ID)
+		slog.Error("revbus: queue full, revocation not sent; it goes out again on the next restart", "id", r.ID)
 		return false
 	}
 }
@@ -142,7 +142,7 @@ func (p *Publisher) deliver(r agenttoken.Revocation) {
 			return
 		}
 		if attempt == 1 || attempt%20 == 0 {
-			log.Printf("revbus: publish %s (attempt %d): %v", r.ID, attempt, err)
+			slog.Warn("revbus: publish failed, retrying", "id", r.ID, "attempt", attempt, "err", err)
 		}
 		select {
 		case <-time.After(wait):
@@ -205,9 +205,9 @@ func Follow(ctx context.Context, nc *nats.Conn, v *agenttoken.Verifier, onApply 
 	f.cc, err = cons.Consume(func(m jetstream.Msg) {
 		var r agenttoken.Revocation
 		if err := json.Unmarshal(m.Data(), &r); err != nil {
-			log.Printf("revbus: skipping a malformed revocation: %v", err)
+			slog.Error("revbus: skipping a malformed revocation", "err", err)
 		} else if err := v.Apply(r); err != nil {
-			log.Printf("revbus: skipping revocation %s: %v", r.ID, err)
+			slog.Error("revbus: skipping a revocation", "id", r.ID, "err", err)
 		} else {
 			f.applied.Add(1)
 			if onApply != nil {

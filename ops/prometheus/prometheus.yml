@@ -1,0 +1,9 @@
+global: { scrape_interval: 5s, evaluation_interval: 5s }
+rule_files: [alerts.yml]
+scrape_configs:
+  - job_name: katana-server
+    dns_sd_configs: [{ names: [server], type: A, port: 9464, refresh_interval: 5s }]
+  - job_name: katana-verifier
+    dns_sd_configs: [{ names: [verifier], type: A, port: 9464, refresh_interval: 5s }]
+  - job_name: katana-audit
+    static_configs: [{ targets: ["audit:8091"] }]

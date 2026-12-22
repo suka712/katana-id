@@ -79,6 +79,19 @@ policy:
     - go vet ./...
     - go test . -args -policies 2000
 
+# The alert rules fire when they should, and only then.
+alerts:
+  stage: check
+  image:
+    name: prom/prometheus:v3.9.0
+    entrypoint: [""]
+  rules:
+    - changes: [ops/prometheus/**/*, .gitlab-ci.yml]
+  script:
+    - cd ops/prometheus
+    - promtool check config prometheus.yml
+    - promtool test rules alerts_test.yml
+
 client:
   stage: check
   image: node:22

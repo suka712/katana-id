@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
-	"log"
+	"errors"
+	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -25,44 +28,94 @@ import (
 	"gitlab.com/nauri/katana-id/server/internal/features/normalize/datetime"
 	"gitlab.com/nauri/katana-id/server/internal/httputil"
 	"gitlab.com/nauri/katana-id/server/internal/middleware"
+	"gitlab.com/nauri/katana-id/server/internal/obs"
 )
+
+// drain is how long requests under way get to finish when the server stops.
+const drain = 10 * time.Second
 
 func main() {
 	godotenv.Load()
+	obs.SetupLogs(os.Stderr, "katana-server")
 	env := config.LoadEnv()
+	if err := run(env); err != nil {
+		obs.Fatal("server stopped", err)
+	}
+}
 
-	ctx := context.Background()
+func run(env *config.Env) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	flushTraces, err := obs.SetupTraces(ctx, "katana-server")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		flushTraces(ctx)
+	}()
+
 	queries, pool, err := db.Connect(ctx, env.DatabaseURL)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer pool.Close()
 
 	if err := db.RunMigrations(env.DatabaseURL); err != nil {
-		log.Fatal("Failed to run migration: ", err)
+		return err
 	}
 
+	metrics := obs.NewMetrics()
 	email := resend.NewClient(env.ResendAPIKey)
 	auth := auth.NewHandler(queries, email)
 	keys := apikeys.NewHandler(pool, auth.SessionEmail)
-	agentAuth, err := newAgentAuth(ctx, pool, auth.SessionEmail, env.IssuerURL, env.NatsURL)
+	// Not ctx: the last requests still revoke tokens while the server drains.
+	agentAuth, err := newAgentAuth(context.WithoutCancel(ctx), pool, auth.SessionEmail, env.IssuerURL, env.NatsURL, metrics)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer agentAuth.close()
 
-	r := newRouter(env, auth, keys, agentAuth)
-
-	port := os.Getenv("PORT")
-	log.Printf("🍊 Server is starting on port %s", port)
-	if err := http.ListenAndServe(":"+port, r); err != nil {
-		log.Fatal(err)
+	srv := &http.Server{
+		Addr: ":" + env.Port, Handler: newRouter(env, auth, keys, agentAuth, metrics),
+		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute,
 	}
+	failed := make(chan error, 2)
+	go func() { failed <- srv.ListenAndServe() }()
+	if env.MetricsAddr != "" {
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", metrics.Handler())
+		internal := &http.Server{Addr: env.MetricsAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+		go func() { failed <- internal.ListenAndServe() }()
+		defer internal.Close()
+	}
+	slog.Info("listening", "port", env.Port, "metrics", env.MetricsAddr)
+
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	slog.Info("stopping: finishing the requests under way")
+	done, cancel := context.WithTimeout(context.Background(), drain)
+	defer cancel()
+	if err := srv.Shutdown(done); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
-func newRouter(env *config.Env, auth *auth.Handler, keys *apikeys.Handler, agentAuth agentAuth) http.Handler {
+func newRouter(env *config.Env, auth *auth.Handler, keys *apikeys.Handler, agentAuth agentAuth, metrics *obs.Metrics) http.Handler {
 	r := chi.NewRouter()
 
+	r.Use(obs.HTTP{
+		Metrics: metrics,
+		Route:   func(r *http.Request) string { return chi.RouteContext(r.Context()).RoutePattern() },
+		Quiet:   map[string]bool{"/health": true, "/v1/verify": true, "/.well-known/jwks.json": true},
+		Public:  true,
+	}.Wrap)
 	r.Use(cors.Handler(middleware.CorsOptions()))
 
 	// Outside the limits: a throttled health check would take the server down.
@@ -70,7 +123,7 @@ func newRouter(env *config.Env, auth *auth.Handler, keys *apikeys.Handler, agent
 	// Agents call these on every task or tool call, so they skip the 60/minute limit.
 	// Verifying is cheap and never touches the database.
 	r.Method(http.MethodGet, "/.well-known/jwks.json", agenttoken.JWKSHandler(agentAuth.keys))
-	r.Handle("/v1/verify", agentAuth.Verify())
+	r.Handle("/v1/verify", agentAuth.Verify(agenttoken.WithRecorder(metrics.Verified), agenttoken.WithStages(obs.Stages)))
 
 	perIP := func(n int) func(http.Handler) http.Handler {
 		return httprate.Limit(n, time.Minute, httprate.WithKeyFuncs(func(r *http.Request) (string, error) {
@@ -81,7 +134,7 @@ func newRouter(env *config.Env, auth *auth.Handler, keys *apikeys.Handler, agent
 		r.Use(perIP(60))
 		routes(r, auth, keys, agentAuth.Handler, env, perIP)
 	})
-	r.With(perIP(600)).Method(http.MethodPost, "/v1/token", agentAuth.Exchange())
+	r.With(perIP(600)).Method(http.MethodPost, "/v1/token", agentAuth.Exchange(agenttoken.WithExchangeRecorder(metrics.Issued)))
 	r.With(perIP(600)).Post("/v1/revoke", agentAuth.RevokeToken)
 	return r
 }

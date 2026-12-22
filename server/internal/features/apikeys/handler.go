@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -88,7 +88,7 @@ func (h *Handler) signedIn(next func(http.ResponseWriter, *http.Request, string)
 			p = httputil.NewProblem(http.StatusUnauthorized, "unauthorized", "Sign in to manage API keys.")
 		}
 		if p != nil {
-			p.Write(w, httputil.NewRequestID())
+			p.Write(w, httputil.RequestID(r))
 		}
 	}
 }
@@ -118,7 +118,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, email string) *
 		return httputil.NewProblem(http.StatusConflict, "key_limit_reached", fmt.Sprintf("You can have %d active keys. Revoke one first.", maxActive))
 	}
 	if err != nil {
-		return internal(err)
+		return internal(r.Context(), err)
 	}
 	httputil.WriteJSON(w, http.StatusCreated, createdBody{
 		keyBody: keyBody{ID: row.ID.String(), Name: row.Name, Prefix: row.Prefix, DailyLimit: row.DailyLimit, CreatedAt: row.CreatedAt.Time.UTC()},
@@ -151,7 +151,7 @@ func (h *Handler) insert(ctx context.Context, email, name, key string) (row gend
 func (h *Handler) list(w http.ResponseWriter, r *http.Request, email string) *httputil.Problem {
 	rows, err := h.queries.ListAPIKeys(r.Context(), email)
 	if err != nil {
-		return internal(err)
+		return internal(r.Context(), err)
 	}
 	keys := make([]keyBody, len(rows))
 	for i, k := range rows {
@@ -174,7 +174,7 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request, email string) *
 	}
 	n, err := h.queries.RevokeAPIKey(r.Context(), gendb.RevokeAPIKeyParams{ID: pgtype.UUID{Bytes: id, Valid: true}, Email: email})
 	if err != nil {
-		return internal(err)
+		return internal(r.Context(), err)
 	}
 	if n == 0 {
 		return missing
@@ -196,7 +196,7 @@ func (h *Handler) Lookup(ctx context.Context, key string) (normalize.Key, error)
 		return normalize.Key{}, err
 	}
 	if err := h.queries.TouchAPIKey(ctx, row.ID); err != nil {
-		log.Printf("API key last used: %v", err) // not worth failing the request
+		slog.WarnContext(ctx, "API key last used", "err", err) // not worth failing the request
 	}
 	return normalize.Key{ID: row.ID.String(), AccountID: row.UserID.String(), DailyLimit: int(row.DailyLimit)}, nil
 }
@@ -211,7 +211,7 @@ func invalid(detail string) *httputil.Problem {
 	return httputil.NewProblem(http.StatusBadRequest, "invalid_request", detail)
 }
 
-func internal(err error) *httputil.Problem {
-	log.Printf("API keys: %v", err)
+func internal(ctx context.Context, err error) *httputil.Problem {
+	slog.ErrorContext(ctx, "API keys", "err", err)
 	return httputil.NewProblem(http.StatusInternalServerError, "internal", "Something went wrong.")
 }

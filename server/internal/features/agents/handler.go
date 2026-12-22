@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -43,6 +43,8 @@ type Handler struct {
 	issuer       *agenttoken.Issuer
 	verifier     *agenttoken.Verifier
 	bus          Bus
+	// Revoked, if set, hears of each revocation made here. It must not block.
+	Revoked func(agenttoken.Revocation)
 }
 
 // Bus carries revocations to every verifier: a revbus.Publisher.
@@ -68,10 +70,14 @@ func (h *Handler) GrantRoutes(r chi.Router) {
 }
 
 // Exchange is the RFC 8693 token endpoint, backed by the stored grants.
-func (h *Handler) Exchange() http.Handler { return agenttoken.ExchangeHandler(h.issuer, h) }
+func (h *Handler) Exchange(opts ...agenttoken.ExchangeOption) http.Handler {
+	return agenttoken.ExchangeHandler(h.issuer, h, opts...)
+}
 
 // Verify is the HTTP verify endpoint.
-func (h *Handler) Verify() http.Handler { return agenttoken.VerifyHandler(h.verifier, "") }
+func (h *Handler) Verify(opts ...agenttoken.HandlerOption) http.Handler {
+	return agenttoken.VerifyHandler(h.verifier, "", opts...)
+}
 
 type grantBody struct {
 	ID        string    `json:"id"`
@@ -93,7 +99,7 @@ func (h *Handler) signedIn(next func(http.ResponseWriter, *http.Request, string)
 			p = httputil.NewProblem(http.StatusUnauthorized, "unauthorized", "Sign in to manage agent grants.")
 		}
 		if p != nil {
-			p.Write(w, httputil.NewRequestID())
+			p.Write(w, httputil.RequestID(r))
 		}
 	}
 }
@@ -145,7 +151,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, email string) *
 		return httputil.NewProblem(http.StatusConflict, "grant_limit_reached", fmt.Sprintf("You can have %d active grants. Revoke one first.", maxActiveGrants))
 	}
 	if err != nil {
-		return internal(err)
+		return internal(r.Context(), err)
 	}
 	httputil.WriteJSON(w, http.StatusCreated, struct {
 		grantBody
@@ -182,7 +188,7 @@ func (h *Handler) insert(ctx context.Context, email string, p gendb.CreateGrantP
 func (h *Handler) list(w http.ResponseWriter, r *http.Request, email string) *httputil.Problem {
 	rows, err := h.queries.ListGrants(r.Context(), email)
 	if err != nil {
-		return internal(err)
+		return internal(r.Context(), err)
 	}
 	grants := make([]grantBody, len(rows))
 	for i, g := range rows {
@@ -214,7 +220,7 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request, email string) *
 		return missing
 	}
 	if err != nil {
-		return internal(err)
+		return internal(r.Context(), err)
 	}
 	h.push(rev)
 	w.WriteHeader(http.StatusNoContent)
@@ -289,7 +295,7 @@ func invalid(detail string) *httputil.Problem {
 	return httputil.NewProblem(http.StatusBadRequest, "invalid_request", detail)
 }
 
-func internal(err error) *httputil.Problem {
-	log.Printf("agents: %v", err)
+func internal(ctx context.Context, err error) *httputil.Problem {
+	slog.ErrorContext(ctx, "agents", "err", err)
 	return httputil.NewProblem(http.StatusInternalServerError, "internal", "Something went wrong.")
 }
