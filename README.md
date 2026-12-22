@@ -110,11 +110,14 @@ curl localhost:8080/v1/revoke -d token=$TOKEN
 ```
 
 [`server/api/AGENTS.md`](server/api/AGENTS.md) is the full guide.
+[`docs/why-not-spiffe.md`](docs/why-not-spiffe.md) is about what this adds to
+SPIFFE, and what it lacks without it.
 
-> **Status:** early, built in the open. The API can run as several replicas; on
-> AWS it is one node so far, and `api.katanaid.com` doesn't point at it yet.
-> There is no console: grants are made over the API. The datetime normalization API this repository started with
-> is still served, no longer developed, and documented in
+> **Status:** early, built in the open. An older version is live on AWS as a
+> single node, and `api.katanaid.com` doesn't point at it yet; the setup with
+> several replicas is ready in [`infra/`](infra/README.md). There is no console:
+> grants are made over the API. The datetime normalization API this repository
+> started with is still served, no longer developed, and documented in
 > [`server/api/normalize`](server/api/normalize).
 
 ## Repository
