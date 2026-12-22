@@ -1,0 +1,7 @@
+# scripts/test-helm.sh: everything on, with images built and loaded there.
+image: { server: katana-server, verifier: katana-verifier, audit: katana-audit, pullPolicy: Never }
+issuerURL: http://katana-server
+natsURL: nats://nats:4222
+server: { trustedProxies: 0 }
+verifier: { enabled: true, audience: calendar }
+audit: { enabled: true }

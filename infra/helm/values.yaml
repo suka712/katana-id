@@ -1,0 +1,46 @@
+# Postgres, Redis, NATS and ClickHouse are not in this chart: say where yours are.
+image:
+  # server, verifier and audit are the targets of server/Dockerfile.
+  server: registry.gitlab.com/nauri/katana-id/server
+  verifier: "" # CI builds only the server so far
+  audit: ""
+  tag: "" # a full commit SHA; a tag that moves would leave replicas on different builds
+  pullPolicy: IfNotPresent
+
+issuerURL: https://api.katanaid.com
+
+# A Secret with DB_URL, RESEND_API_KEY, SIGNING_SECRET, REDIS_PASSWORD and, for
+# the audit log, KATANA_CLICKHOUSE.
+existingSecret: katana
+
+redisURL: redis://redis:6379/0
+natsURL: "" # needed for the audit log
+
+server:
+  allowedOrigins: https://katanaid.com
+  trustedProxies: 1 # how many proxies before the pods add to X-Forwarded-For
+  spiffeBundles: "" # acme.com=https://spire.acme.com:8443
+  replicas: { min: 2, max: 6 }
+  targetCPU: 70 # percent of the request, averaged over the pods
+  resources:
+    requests: { cpu: 100m, memory: 64Mi }
+    limits: { memory: 256Mi } # no CPU limit: throttling would show up in p99
+
+verifier:
+  enabled: false
+  audience: "" # the tool it stands beside
+  policy: "" # rules (server/policy); empty: every good token may do anything
+  maxStale: 30s
+  replicas: { min: 2, max: 6 }
+  targetCPU: 70
+  resources:
+    requests: { cpu: 100m, memory: 64Mi }
+    limits: { memory: 384Mi }
+
+# Moves audit events from NATS to ClickHouse. While it is away they wait on the
+# stream, so one is enough.
+audit:
+  enabled: false
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { memory: 1Gi }

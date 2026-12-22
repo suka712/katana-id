@@ -1,0 +1,86 @@
+{{- if .Values.verifier.enabled }}
+{{- $c := dict "root" . "part" "verifier" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: katana-verifier
+  labels: {{- include "katana.labels" $c | nindent 4 }}
+spec:
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: {{- include "katana.labels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "katana.labels" $c | nindent 8 }}
+      {{- if .Values.verifier.policy }}
+      annotations: # new rules, new pods: a typo stops the rollout, not the tool
+        checksum/policy: {{ .Values.verifier.policy | sha256sum }}
+      {{- end }}
+    spec:
+      {{- include "katana.pod" $c | nindent 6 }}
+      containers:
+        - name: verifier
+          {{- include "katana.container" $c | nindent 10 }}
+          {{- include "katana.lifecycle" $c | nindent 10 }}
+          args:
+            - -addr=:8090
+            - -metrics=:9464
+            - -issuer={{ .Values.issuerURL }}
+            - -jwks=http://katana-server/.well-known/jwks.json
+            - -audience={{ required "verifier.audience is needed: the tool it stands beside" .Values.verifier.audience }}
+            - -max-stale={{ .Values.verifier.maxStale }}
+            {{- if .Values.natsURL }}
+            - -nats={{ .Values.natsURL }}
+            {{- else }}
+            - -revocations=http://katana-server/v1/revocations
+            {{- end }}
+            {{- if .Values.audit.enabled }}
+            - -audit
+            - -node=$(POD)
+            {{- end }}
+            {{- if .Values.verifier.policy }}
+            - -policy=/etc/katana/rules.policy
+            {{- end }}
+          env:
+            - { name: POD, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
+          ports:
+            - { name: http, containerPort: 8090 }
+            - { name: metrics, containerPort: 9464 }
+          startupProbe: { httpGet: { path: /health, port: http }, periodSeconds: 1, failureThreshold: 60 }
+          # /health fails once revocations have been out of reach for maxStale. That
+          # is a reason to send requests elsewhere, not to restart: hence tcpSocket.
+          readinessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 2, failureThreshold: 2 }
+          livenessProbe: { tcpSocket: { port: http }, periodSeconds: 10, failureThreshold: 3 }
+          resources: {{- toYaml .Values.verifier.resources | nindent 12 }}
+          {{- if .Values.verifier.policy }}
+          volumeMounts:
+            - { name: policy, mountPath: /etc/katana, readOnly: true }
+          {{- end }}
+      {{- if .Values.verifier.policy }}
+      volumes:
+        - { name: policy, configMap: { name: katana-verifier } }
+      {{- end }}
+{{- if .Values.verifier.policy }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: katana-verifier
+  labels: {{- include "katana.labels" $c | nindent 4 }}
+data:
+  rules.policy: | {{- .Values.verifier.policy | nindent 4 }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: katana-verifier
+  labels: {{- include "katana.labels" $c | nindent 4 }}
+spec:
+  selector: {{- include "katana.labels" $c | nindent 4 }}
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+{{ include "katana.scaling" $c }}
+{{- end }}
