@@ -1,8 +1,8 @@
 # Normalization API: design (draft)
 
-Status: draft. The contract is in `openapi.yaml`. `datetime` is implemented in `internal/features/normalize`.
+Status: still served, no longer developed. KatanaID is now agent identity: see `../AGENTS.md`. The contract is in `openapi.yaml`. `datetime` is implemented in `internal/features/normalize`.
 
-Not built yet: the API keys page on the site, the response cache, metrics, `custom/<slug>` normalizers.
+Never built: the API keys page on the site, the response cache, metrics, `custom/<slug>` normalizers.
 
 ## Goals
 

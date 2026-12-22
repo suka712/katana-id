@@ -1,4 +1,5 @@
-# Checks everything; on main, builds the server image and deploys it. infra/README.md has the setup.
+# Checks everything; on main, builds the server image. Deploying it waits for someone to press play.
+# infra/README.md has the setup; scripts/ci-local.sh runs the checks on your machine.
 stages: [check, image, deploy]
 
 # A runner failing before the script runs (an image pull refused for rate
@@ -33,6 +34,7 @@ server:
   script:
     - cd server
     - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+    - go mod tidy -diff
     - go vet ./...
     - for i in $(seq 60); do curl -sf http://clickhouse:8123/ping >/dev/null && break; sleep 1; done
     - go test ./...
@@ -116,7 +118,7 @@ server-image:
     - docker build -t "$IMAGE" server
     - docker push "$IMAGE"
 
-# Deploys each main commit once its image is built. AWS trusts this job through
+# Deploys a main commit once its image is built and someone starts the job. AWS trusts this job through
 # GitLab's OIDC token, for this project's main branch only (role
 # katana-ci-deploy: read the two /katana secrets, deploy to Lightsail): no AWS
 # keys are stored in GitLab. Lightsail keeps the old version serving until the
@@ -130,6 +132,8 @@ deploy:
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: [server/**/*, infra/**/*, .gitlab-ci.yml]
+      when: manual
+      allow_failure: true # a waiting deploy doesn't hold the pipeline
   # One deploy at a time, oldest first, so a slow one can't land after a newer one.
   resource_group: production
   environment:

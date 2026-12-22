@@ -3,7 +3,11 @@
 An AI agent acting for a user gets a 5-minute token for each task, and every
 tool it calls checks that token. The token says which agent this is (`act`),
 who it acts for (`sub`), which tool may accept it (`aud`), what it may do
-(`scope`) and for which task (`task_id`). The code is in `server/agenttoken`.
+(`scope`) and for which task (`task_id`). The code is in `server/agenttoken`, and
+every endpoint is in `openapi.yaml`.
+
+`api.katanaid.com` below is the issuer's name; until its DNS points at the
+server, send requests to the production URL listed in `openapi.yaml`.
 
 ## 1. The user grants an agent (signed in)
 
