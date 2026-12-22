@@ -156,6 +156,42 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OAuthError" }
+  /v1/revocations:
+    get:
+      tags: [tokens]
+      operationId: followRevocations
+      summary: Follow every revocation as it happens
+      description: |
+        For verifiers that check tokens themselves. A stream of server-sent
+        events that doesn't end: every revocation from the last 15 minutes, an
+        event named `ready`, then each new one within milliseconds. A comment
+        line comes every 5 seconds; after 12 seconds of silence, connect
+        again. Each connection starts over, so nothing is missed.
+
+        The feed is public, so a revocation names its token, grant, agent or
+        user only by a hash: `base64url(sha256(kind || 0x00 || id || 0x00 ||
+        agent)[:16])`, without padding. `id` is the token's `jti`, the
+        `grant_id`, or the user's `sub`. `agent` is the agent's id for kind
+        `agent`, and empty otherwise. Hash what your token carries and compare.
+
+        `katana-verifier -revocations` and the Go library's
+        `revbus.FollowFeed` do all of this. At most 100 connections per IP.
+      security: []
+      responses:
+        "200":
+          description: The stream. Each event's data is a Revocation, but for `ready`.
+          headers:
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: |
+                data: {"id":"6f1c...","kind":"grant","hash":"Zk3v0wq1cN5h2m8yJw0b7Q","at":1766400000,"made":1766400000123}
+
+                event: ready
+                data: {}
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503": { description: Too many connections. Try again after Retry-After. }
   /.well-known/jwks.json:
     get:
       tags: [tokens]
@@ -433,6 +469,21 @@ components:
       properties:
         error: { type: string }
         error_description: { type: string }
+    Revocation:
+      type: object
+      description: One event of the feed at `/v1/revocations`
+      additionalProperties: false
+      required: [id, kind, hash, at]
+      properties:
+        id: { type: string, format: uuid, description: The same revocation always has the same one }
+        kind: { type: string, enum: [token, grant, agent, user] }
+        hash: { type: string, pattern: "^[A-Za-z0-9_-]{22}$" }
+        at:
+          type: integer
+          description: |
+            Unix time. For a token, when it expires. For the others, the
+            cutoff: refuse tokens whose `iat` is at or before it.
+        made: { type: integer, description: When it was recorded, in Unix milliseconds }
     Jwks:
       type: object
       required: [keys]

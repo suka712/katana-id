@@ -18,7 +18,7 @@ memory, so any of them can answer any request, and any of them can die:
 |---|---|---|
 | Users, sessions, grants, the record of revocations | Postgres | Checks go on. Tokens can't be issued or revoked. |
 | Rate limits | Redis (`REDIS_URL`), counted in one atomic step | Each replica counts alone until Redis is back |
-| New revocations | A Redis stream every replica follows into its own memory, so a check never waits for Redis | Replicas read the record in Postgres every second |
+| New revocations | A Redis stream every replica follows into its own memory, so a check never waits for Redis | Replicas read the record in Postgres four times a second |
 | Signing keys | Nowhere: each replica works out the same ones from `SIGNING_SECRET` and the date | |
 
 - A revocation is on the stream before the database commits it and before the
@@ -36,14 +36,25 @@ memory, so any of them can answer any request, and any of them can die:
 
 `scripts/test-scale.sh` proves it: `kill -9` on one replica, then on Redis, with
 1,000 checks a second running and an agent getting, using and revoking tokens.
-Dev-only, on a MacBook Air (Dec 22, 2026), the worst of three runs:
+Dev-only, on a MacBook Air (Dec 22, 2026):
 
 | | |
 |---|---|
-| Requests that failed, of 30,000 checks and 120 token round trips | **0** |
-| Check through nginx, p50 / p99 | 0.7 ms / 2.0 ms |
-| After a revocation is answered, until the last of three replicas refuses the token | at most 0.5 ms in 50 |
-| The same while Redis is down | up to 1.35 s |
+| Requests that failed, of 30,000 checks and 136 token round trips | **0** |
+| Check through nginx, p50 / p99 | 0.7 ms / 1.5 ms |
+
+How long a revocation takes, from sending the request until the token is refused
+(200 of them, one machine, no network in between):
+
+| Refused by | p50 | p99 | Slowest |
+|---|---|---|---|
+| The last of three replicas | 0.8 ms | 2.1 ms | 3.8 ms |
+| A verifier on the bus (NATS) | 0.8 ms | 3.1 ms | 5.0 ms |
+| A verifier on the public feed, through nginx | 0.6 ms | 1.7 ms | 3.2 ms |
+| All replicas and the feed, while a replica and Redis are killed | 1.2 ms | | 535 ms |
+
+Real networks add their own delay to each. The test fails if any revocation takes
+over a second, also during the kills.
 
 With nginx's second tries turned off, the same run fails: a check that was under
 way on the killed replica gets a 502.
@@ -81,6 +92,7 @@ Prometheus metrics, on an address of their own so they are never public:
 | `katana_revocations_applied_total{kind}` | Revocations in force here, wherever they were made |
 | `katana_revocation_lag_seconds` | From a revocation being recorded to it taking effect here |
 | `katana_revocation_bus_down_seconds` | How long this process has been cut off from revocations |
+| `katana_revocation_feed_connections` | Verifiers on the public feed of revocations |
 | `katana_rate_limited_total{limit}` | Requests refused by a rate limit |
 | `katana_rate_limit_alone_total` | Times this replica counted alone because Redis didn't answer |
 | `katana_audit_events_total{state}` | Audit events emitted, published, dropped |

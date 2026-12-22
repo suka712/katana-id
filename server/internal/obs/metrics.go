@@ -144,6 +144,13 @@ func (m *Metrics) Limits(l *limits.Limiter) {
 	m.counter("katana_rate_limit_alone_total", "Rate limit counts this replica made by itself because Redis didn't answer.", nil, l.Alone)
 }
 
+// Feed reports how many verifiers follow the revocation feed here.
+func (m *Metrics) Feed(open func() int) {
+	m.reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "katana_revocation_feed_connections", Help: "Verifiers connected to the HTTPS revocation feed.",
+	}, func() float64 { return float64(open()) }))
+}
+
 func (m *Metrics) counter(name, help string, labels prometheus.Labels, f func() uint64) {
 	m.reg.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{Name: name, Help: help, ConstLabels: labels}, func() float64 { return float64(f()) }))
 }

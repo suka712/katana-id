@@ -51,9 +51,10 @@ func (p *Redis) Publish(ctx context.Context, r agenttoken.Revocation) error {
 type Recent func(ctx context.Context, since time.Time) ([]agenttoken.Revocation, error)
 
 const (
-	block      = time.Second            // how long one read waits for news
-	blockGrace = 500 * time.Millisecond // and how much later Redis counts as gone
-	pollEvery  = time.Second            // reads of the durable record while Redis is gone
+	block      = 500 * time.Millisecond // how long one read waits for news
+	blockGrace = 250 * time.Millisecond // and how much later Redis counts as gone
+	probeEvery = 250 * time.Millisecond // looks for Redis while it is gone
+	pollEvery  = 250 * time.Millisecond // and reads of the durable record meanwhile
 	// overlap makes each read of the record start a little before the last
 	// one: a transaction may commit after a later one was read.
 	overlap = 10 * time.Second
@@ -61,41 +62,41 @@ const (
 
 // RedisFollower applies the replicas' revocations to a verifier.
 type RedisFollower struct {
-	rdb     *redis.Client
-	recent  Recent
-	v       *agenttoken.Verifier
-	onApply func(agenttoken.Revocation)
+	*applier
+	rdb    *redis.Client
+	recent Recent
 
 	ready     chan struct{}
 	readyOnce sync.Once
-	applied   atomic.Uint64
 	downSince atomic.Int64 // Unix nanoseconds; 0 while Redis answers
-
-	seen   map[string]time.Time // ids applied, and when: only run uses it
-	pruned time.Time
-	readTo time.Time // the record has been read up to here
+	readTo    time.Time    // the record has been read up to here
 }
 
 // FollowRedis applies every revocation that may still matter to v, then each
 // new one as it arrives, until ctx ends. While Redis can't be reached it reads
-// the durable record every second instead, so revocations take effect a
-// little later rather than not at all; it fails only if the record can't be
-// read to begin with. onApply, if not nil, runs right after each revocation
-// takes effect, once for each.
+// the durable record four times a second instead, so revocations still take
+// effect within a second; it fails only if the record can't be read to begin
+// with. onApply, if not nil, runs right after each revocation takes effect,
+// once for each.
 func FollowRedis(ctx context.Context, rdb *redis.Client, recent Recent, v *agenttoken.Verifier, onApply func(agenttoken.Revocation)) (*RedisFollower, error) {
-	f := &RedisFollower{rdb: rdb, recent: recent, v: v, onApply: onApply, ready: make(chan struct{}), seen: map[string]time.Time{}}
+	f := &RedisFollower{applier: newApplier(v, onApply), rdb: rdb, recent: recent, ready: make(chan struct{})}
 	if err := f.readRecord(ctx); err != nil {
 		return nil, err
 	}
-	go f.run(ctx)
+	go func() {
+		for ctx.Err() == nil {
+			err := f.withRedis(ctx)
+			if ctx.Err() == nil {
+				slog.Warn("revbus: Redis is gone; reading revocations from the database until it is back", "err", err)
+				f.withoutRedis(ctx)
+			}
+		}
+	}()
 	return f, nil
 }
 
 // Ready is closed once the follower has caught up, with Redis or without.
 func (f *RedisFollower) Ready() <-chan struct{} { return f.ready }
-
-// Applied counts the revocations applied so far.
-func (f *RedisFollower) Applied() uint64 { return f.applied.Load() }
 
 // Down is how long Redis hasn't answered; 0 while it does.
 func (f *RedisFollower) Down() time.Duration {
@@ -106,31 +107,15 @@ func (f *RedisFollower) Down() time.Duration {
 	return time.Since(time.Unix(0, since))
 }
 
-func (f *RedisFollower) run(ctx context.Context) {
-	// Always from the start after an outage: a Redis that came back empty, or
-	// a replica of it with another clock, may hand out ids below the last one.
-	const start = "0"
-	last := start
-	for ctx.Err() == nil {
-		msgs, err := f.read(ctx, last)
-		if ctx.Err() != nil {
-			return
-		}
+// withRedis follows the stream until Redis stops answering. It starts from
+// the beginning each time: a Redis that came back empty, or a replica of it
+// with another clock, may hand out ids below the last one seen.
+func (f *RedisFollower) withRedis(ctx context.Context) error {
+	last, wait := "0", time.Duration(-1) // the first read doesn't wait
+	for {
+		msgs, err := f.read(ctx, last, wait)
 		if err != nil {
-			if f.downSince.CompareAndSwap(0, time.Now().UnixNano()) {
-				slog.Warn("revbus: Redis is gone; reading revocations from the database until it is back", "err", err)
-			}
-			last = start
-			if err := f.readRecord(ctx); err != nil {
-				slog.Warn("revbus: read revocations from the database", "err", err)
-			} else {
-				f.markReady()
-			}
-			select {
-			case <-time.After(pollEvery):
-			case <-ctx.Done():
-			}
-			continue
+			return err
 		}
 		for _, m := range msgs {
 			last = m.ID
@@ -142,33 +127,58 @@ func (f *RedisFollower) run(ctx context.Context) {
 			}
 			f.apply(r)
 		}
-		if f.downSince.Load() != 0 {
+		if len(msgs) > 0 {
+			continue // there may be more
+		}
+		if wait = block; f.downSince.Load() != 0 {
 			// Once more, for what was recorded just before Redis came back.
 			if err := f.readRecord(ctx); err != nil {
-				slog.Warn("revbus: read revocations from the database", "err", err)
-				continue
+				return err
 			}
 			f.downSince.Store(0)
 			slog.Info("revbus: Redis is back")
 		}
-		if len(msgs) == 0 {
+		f.markReady()
+	}
+}
+
+// withoutRedis reads the durable record until Redis answers again.
+func (f *RedisFollower) withoutRedis(ctx context.Context) {
+	f.downSince.CompareAndSwap(0, time.Now().UnixNano())
+	// Apart from the reads: looking for a host that is gone can take a while.
+	back := make(chan struct{})
+	go func() {
+		defer close(back)
+		for ctx.Err() == nil {
+			pctx, cancel := context.WithTimeout(ctx, time.Second)
+			err := f.rdb.Ping(pctx).Err()
+			cancel()
+			if err == nil {
+				return
+			}
+			sleep(ctx, probeEvery)
+		}
+	}()
+	for {
+		if err := f.readRecord(ctx); err == nil {
 			f.markReady()
+		} else if ctx.Err() == nil {
+			slog.Warn("revbus: read revocations from the database", "err", err)
+		}
+		select {
+		case <-back:
+			return
+		case <-time.After(pollEvery):
 		}
 	}
 }
 
-// read returns the entries after last, waiting a while for one if there are
-// none, except on the first read.
-func (f *RedisFollower) read(ctx context.Context, last string) ([]redis.XMessage, error) {
-	args := &redis.XReadArgs{Streams: []string{RedisStream, last}, Count: 1000, Block: block}
-	select {
-	case <-f.ready:
-	default:
-		args.Block = -1 // don't wait: an empty answer means caught up
-	}
+// read returns the entries after last, waiting for one if there are none and
+// wait isn't negative.
+func (f *RedisFollower) read(ctx context.Context, last string, wait time.Duration) ([]redis.XMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, block+blockGrace)
 	defer cancel()
-	res, err := f.rdb.XRead(ctx, args).Result()
+	res, err := f.rdb.XRead(ctx, &redis.XReadArgs{Streams: []string{RedisStream, last}, Count: 1000, Block: wait}).Result()
 	if errors.Is(err, redis.Nil) {
 		return nil, nil
 	}
@@ -197,28 +207,11 @@ func (f *RedisFollower) readRecord(ctx context.Context) error {
 	return nil
 }
 
-func (f *RedisFollower) apply(r agenttoken.Revocation) {
-	if _, ok := f.seen[r.ID]; ok {
-		return
-	}
-	if err := f.v.Apply(r); err != nil {
-		slog.Error("revbus: skipping a revocation", "id", r.ID, "err", err)
-		return
-	}
-	now := time.Now()
-	f.seen[r.ID] = now
-	f.applied.Add(1)
-	if f.onApply != nil {
-		f.onApply(r)
-	}
-	if now.Sub(f.pruned) > time.Minute {
-		f.pruned = now
-		for id, at := range f.seen {
-			if now.Sub(at) > 2*Retention {
-				delete(f.seen, id)
-			}
-		}
+func (f *RedisFollower) markReady() { f.readyOnce.Do(func() { close(f.ready) }) }
+
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-time.After(d):
+	case <-ctx.Done():
 	}
 }
-
-func (f *RedisFollower) markReady() { f.readyOnce.Do(func() { close(f.ready) }) }

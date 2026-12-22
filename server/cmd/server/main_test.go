@@ -60,11 +60,11 @@ func newServerWith(t *testing.T, env *config.Env) *server {
 		t.Cleanup(func() { rdb.Close() })
 	}
 	metrics := obs.NewMetrics()
-	h, stop, err := newRouter(context.Background(), env, queries, pool, rdb, metrics)
+	h, agentAuth, err := newRouter(context.Background(), env, queries, pool, rdb, metrics)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(stop)
+	t.Cleanup(agentAuth.close)
 	return &server{t: t, h: h, queries: queries, metrics: metrics}
 }
 

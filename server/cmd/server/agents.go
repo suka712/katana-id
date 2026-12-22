@@ -15,6 +15,7 @@ import (
 	"gitlab.com/nauri/katana-id/server/agenttoken"
 	"gitlab.com/nauri/katana-id/server/internal/config"
 	"gitlab.com/nauri/katana-id/server/internal/features/agents"
+	"gitlab.com/nauri/katana-id/server/internal/httputil"
 	"gitlab.com/nauri/katana-id/server/internal/natsembed"
 	"gitlab.com/nauri/katana-id/server/internal/obs"
 	"gitlab.com/nauri/katana-id/server/revbus"
@@ -30,6 +31,7 @@ const (
 type agentAuth struct {
 	*agents.Handler
 	keys  *agenttoken.Keyring
+	feed  *revbus.Feed
 	close func()
 }
 
@@ -50,6 +52,13 @@ func newAgentAuth(ctx context.Context, env *config.Env, pool *pgxpool.Pool, rdb 
 	go verifier.SweepEvery(time.Minute, nil)
 	h := agents.NewHandler(pool, sessionEmail, &agenttoken.Issuer{Name: env.IssuerURL, Keys: keys}, verifier)
 	h.Revoked = metrics.Revoked
+	// Whatever takes effect here goes on the public feed.
+	feed := &revbus.Feed{Client: func(r *http.Request) string { return httputil.ClientIP(r, env.TrustedProxies) }}
+	metrics.Feed(feed.Open)
+	applied := func(r agenttoken.Revocation) {
+		metrics.Applied(r)
+		feed.Add(r)
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	closers := []func(){cancel}
@@ -68,7 +77,7 @@ func newAgentAuth(ctx context.Context, env *config.Env, pool *pgxpool.Pool, rdb 
 		replicas := revbus.NewRedis(rdb)
 		closers = append(closers, flush(replicas.Close))
 		h.Buses = append(h.Buses, replicas)
-		follower, err := revbus.FollowRedis(ctx, rdb, h.Recent, verifier, metrics.Applied)
+		follower, err := revbus.FollowRedis(ctx, rdb, h.Recent, verifier, applied)
 		if err != nil {
 			return agentAuth{}, fmt.Errorf("read recent revocations: %w", err)
 		}
@@ -92,7 +101,7 @@ func newAgentAuth(ctx context.Context, env *config.Env, pool *pgxpool.Pool, rdb 
 		closers = append(closers, flush(pub.Close))
 		h.Buses = append(h.Buses, pub)
 		if rdb == nil {
-			follower, err := revbus.Follow(ctx, nc, verifier, metrics.Applied)
+			follower, err := revbus.Follow(ctx, nc, verifier, applied)
 			if err != nil {
 				return agentAuth{}, fmt.Errorf("revocation bus: %w", err)
 			}
@@ -107,7 +116,16 @@ func newAgentAuth(ctx context.Context, env *config.Env, pool *pgxpool.Pool, rdb 
 		}
 		slog.Info("revocation bus up", "bus", fmt.Sprintf("%T", bus), "published_again", n)
 	}
-	return agentAuth{Handler: h, keys: keys, close: shutdown}, nil
+	// The feed has to be whole before the first verifier connects, and the
+	// in-process bus may still be handing some of these over.
+	recent, err := h.Recent(ctx, time.Now().Add(-revbus.Retention))
+	if err != nil {
+		return agentAuth{}, fmt.Errorf("read recent revocations: %w", err)
+	}
+	for _, r := range recent {
+		feed.Add(r)
+	}
+	return agentAuth{Handler: h, keys: keys, feed: feed, close: shutdown}, nil
 }
 
 // newKeyring works the signing keys out from secret, or makes random ones if

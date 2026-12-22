@@ -29,6 +29,9 @@ type HTTP struct {
 	// Public servers don't let a caller's traceparent decide what is traced:
 	// its trace is linked to, not joined.
 	Public bool
+	// Streams are routes whose answers go on until someone hangs up, so how
+	// long they took says nothing.
+	Streams map[string]bool
 }
 
 // Wrap gives next a request id, a log line, metrics and a span per request.
@@ -70,7 +73,9 @@ func (h HTTP) Wrap(next http.Handler) http.Handler {
 			}
 			method := knownMethod(r.Method)
 			h.Metrics.requests.WithLabelValues(route, method, strconv.Itoa(status)).Inc()
-			h.Metrics.requestSeconds.WithLabelValues(route).Observe(took.Seconds())
+			if !h.Streams[route] {
+				h.Metrics.requestSeconds.WithLabelValues(route).Observe(took.Seconds())
+			}
 			if span.IsRecording() {
 				span.SetName(method + " " + route)
 				span.SetAttributes(attribute.String("http.request.method", method), attribute.String("http.route", route), attribute.Int("http.response.status_code", status))

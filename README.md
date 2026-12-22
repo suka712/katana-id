@@ -61,8 +61,8 @@ flowchart LR
 4. **The tool checks it** without calling KatanaID: in-process with the Go
    library, or through `katana-verifier` beside it. An optional policy file
    decides what each good token may do.
-5. **Revoking is pushed** to every verifier: one token, one grant, one agent, or
-   everything acting for a person.
+5. **Revoking is pushed** to every verifier, over HTTPS to those that run
+   elsewhere: one token, one grant, one agent, or everything acting for a person.
 6. **With `-audit`, every answer is recorded** in an audit log: which agent, for
    whom, and which rule decided.
 

@@ -5,9 +5,11 @@
 //
 // -jwks may also be a file, which is read once (for benchmarks and tests).
 //
-// With -nats it follows the revocation bus: it reads every revocation that
-// still matters before it takes requests, then applies each new one as it
-// comes. Without it, revoked tokens pass until they expire. If the bus is
+// With -revocations it follows Katana's public feed of them, such as
+// https://api.katanaid.com/v1/revocations; inside Katana's network, -nats
+// follows the revocation bus instead. Either way it reads every revocation
+// that still matters before it takes requests, then applies each new one as it
+// comes. Without them, revoked tokens pass until they expire. If the source is
 // unreachable for longer than -max-stale, it refuses every token (503,
 // revocations_stale) rather than accept ones that may have been revoked
 // meanwhile; the default, 0, keeps checking with what it has.
@@ -61,7 +63,8 @@ func main() {
 	cacheSize := flag.Int("cache", 1<<20, "checked tokens to remember; negative turns the cache off")
 	pprofAddr := flag.String("pprof", "", "serve Go profiles here, e.g. 127.0.0.1:6060 (off by default)")
 	natsURL := flag.String("nats", "", "the revocation bus: NATS server URLs, comma-separated")
-	maxStale := flag.Duration("max-stale", 0, "refuse every token once the bus has been unreachable this long; 0 never does")
+	feedURL := flag.String("revocations", "", "follow this feed of revocations over HTTPS rather than the bus")
+	maxStale := flag.Duration("max-stale", 0, "refuse every token once revocations have been out of reach this long; 0 never does")
 	policyFile := flag.String("policy", "", "rules deciding what each good token may do (see package policy); SIGHUP reloads")
 	auditOn := flag.Bool("audit", false, "record every answer as an audit event on the bus (needs -nats)")
 	node := flag.String("node", "", "this verifier's name in audit events (default: the host name)")
@@ -134,8 +137,8 @@ func main() {
 	opts = append(opts, agenttoken.WithRecorder(record))
 	verify := agenttoken.VerifyHandler(v, *audience, opts...)
 	stale := func() time.Duration { return 0 }
-	if nc != nil {
-		f := follow(nc, v, metrics.Applied, stop)
+	if nc != nil || *feedURL != "" {
+		f := follow(nc, *feedURL, v, metrics.Applied, stop)
 		stale = f.Down
 		metrics.BusDown(f.Down)
 		if *maxStale > 0 {
@@ -279,29 +282,42 @@ func recorder(em *audit.Emitter, decides bool, m *obs.Metrics) func(*agenttoken.
 	}
 }
 
-// follow follows the revocation bus and waits until every revocation that
-// still matters is applied: until then the verifier could accept a revoked
-// token.
-func follow(nc *nats.Conn, v *agenttoken.Verifier, onApply func(agenttoken.Revocation), stop chan struct{}) *revbus.Follower {
+// follower hears of revocations: a revbus.Follower or a revbus.FeedFollower.
+type follower interface {
+	Ready() <-chan struct{}
+	Applied() uint64
+	Down() time.Duration
+}
+
+// follow follows the feed if there is one, or else the revocation bus, and
+// waits until every revocation that still matters is applied: until then the
+// verifier could accept a revoked token.
+func follow(nc *nats.Conn, feedURL string, v *agenttoken.Verifier, onApply func(agenttoken.Revocation), stop chan struct{}) follower {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		<-stop
 		cancel()
 	}()
-	f, err := revbus.Follow(ctx, nc, v, onApply)
-	if err != nil {
-		obs.Fatal("revocation bus", err)
+	var f follower
+	if feedURL != "" {
+		f = revbus.FollowFeed(ctx, feedURL, v, onApply)
+	} else {
+		bus, err := revbus.Follow(ctx, nc, v, onApply)
+		if err != nil {
+			obs.Fatal("revocation bus", err)
+		}
+		f = bus
 	}
 	select {
 	case <-f.Ready():
-		slog.Info("revocation bus: caught up", "applied", f.Applied())
+		slog.Info("revocations: caught up", "applied", f.Applied())
 	case <-time.After(30 * time.Second):
-		obs.Fatal("revocation bus", errors.New("not caught up after 30s"))
+		obs.Fatal("revocations", errors.New("not caught up after 30s"))
 	}
 	return f
 }
 
-func refuseWhenStale(next http.Handler, f *revbus.Follower, limit time.Duration) http.Handler {
+func refuseWhenStale(next http.Handler, f follower, limit time.Duration) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if f.Down() > limit {
 			w.Header().Set("Content-Type", "application/json")
