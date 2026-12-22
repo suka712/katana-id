@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -40,7 +40,7 @@ func (h *Handler) RevokeAll(w http.ResponseWriter, r *http.Request) {
 		}
 		user, err := h.queries.GetUserByEmail(r.Context(), email)
 		if err != nil {
-			return internal(err)
+			return internal(r.Context(), err)
 		}
 		rev := agenttoken.Revocation{Kind: agenttoken.RevokeUser, User: userID(user.ID), At: time.Now().Unix()}
 		if body.AgentID != "" {
@@ -48,7 +48,7 @@ func (h *Handler) RevokeAll(w http.ResponseWriter, r *http.Request) {
 		}
 		rev, _, err = record(r.Context(), h.queries, user.ID, rev)
 		if err != nil {
-			return internal(err)
+			return internal(r.Context(), err)
 		}
 		h.push(rev)
 		w.WriteHeader(http.StatusNoContent)
@@ -77,7 +77,7 @@ func (h *Handler) RevokeToken(w http.ResponseWriter, r *http.Request) {
 	rev := agenttoken.Revocation{Kind: agenttoken.RevokeToken, JTI: c.ID, At: c.ExpiresAt}
 	rev, fresh, err := record(r.Context(), h.queries, pgtype.UUID{Bytes: user, Valid: true}, rev)
 	if err != nil {
-		log.Printf("agents: revoke token: %v", err)
+		slog.ErrorContext(r.Context(), "agents: revoke token", "err", err)
 		w.Header().Set("Retry-After", "1")
 		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "the token was not revoked; try again")
 		return
@@ -101,7 +101,7 @@ func (h *Handler) Resync(ctx context.Context, window time.Duration) (int, error)
 	for _, row := range rows {
 		r := fromRow(row)
 		if err := h.verifier.Apply(r); err != nil {
-			log.Printf("agents: apply revocation %s: %v", r.ID, err)
+			slog.Error("agents: apply revocation", "id", r.ID, "err", err)
 			continue
 		}
 		if !busDown {
@@ -111,7 +111,7 @@ func (h *Handler) Resync(ctx context.Context, window time.Duration) (int, error)
 			if err == nil {
 				continue
 			}
-			log.Printf("agents: resync: the bus is down (%v); the rest go out in the background", err)
+			slog.Warn("agents: resync: the bus is down; the rest go out in the background", "err", err)
 			busDown = true
 		}
 		h.bus.Send(r)
@@ -128,6 +128,7 @@ func record(ctx context.Context, q *gendb.Queries, user pgtype.UUID, r agenttoke
 		agenttoken.RevokeAgent: r.Agent,
 		agenttoken.RevokeUser:  r.User,
 	}[r.Kind]
+	r.Made = time.Now().UnixMilli()
 	id, err := q.CreateRevocation(ctx, gendb.CreateRevocationParams{
 		UserID: user,
 		Kind:   r.Kind,
@@ -148,8 +149,11 @@ func record(ctx context.Context, q *gendb.Queries, user pgtype.UUID, r agenttoke
 // other verifier.
 func (h *Handler) push(r agenttoken.Revocation) {
 	if err := h.verifier.Apply(r); err != nil {
-		log.Printf("agents: apply revocation %s: %v", r.ID, err)
+		slog.Error("agents: apply revocation", "id", r.ID, "err", err)
 		return
+	}
+	if h.Revoked != nil {
+		h.Revoked(r)
 	}
 	h.bus.Send(r)
 }

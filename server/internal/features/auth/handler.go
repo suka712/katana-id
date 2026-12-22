@@ -88,15 +88,11 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
-	cookie, _ := r.Cookie("session")
-	id, _ := uuid.Parse(cookie.Value)
-
-	token := pgtype.UUID{
-		Valid: true,
-		Bytes: id,
+	if cookie, err := r.Cookie("session"); err == nil {
+		if id, err := uuid.Parse(cookie.Value); err == nil {
+			h.Queries.DeleteSessionByToken(r.Context(), pgtype.UUID{Bytes: id, Valid: true})
+		}
 	}
-	ctx := r.Context()
-	h.Queries.DeleteSessionByToken(ctx, token)
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session",

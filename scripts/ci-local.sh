@@ -3,7 +3,7 @@
 # throwaway databases. For when CI can't run, and before pushing.
 #
 #   scripts/ci-local.sh            every job
-#   scripts/ci-local.sh server     one job: server, policy or client
+#   scripts/ci-local.sh server     one job: server, policy, alerts or client
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -44,6 +44,12 @@ policy() {
     go test . -args -policies 2000'
 }
 
+alerts() {
+  docker run --rm -v "$PWD/ops/prometheus:/ops:ro" -w /ops --entrypoint sh prom/prometheus:v3.9.0 -euc '
+    promtool check config prometheus.yml
+    promtool test rules alerts_test.yml'
+}
+
 client() {
   # Copied, so the image does not share node_modules with this machine.
   docker run --rm -v "$PWD/client:/src:ro" -v katana-ci-pnpm:/pnpm node:22 bash -euc '
@@ -52,10 +58,9 @@ client() {
     pnpm install --frozen-lockfile && pnpm run build'
 }
 
-for job in "${@:-server policy client}"; do
-  for j in $job; do
-    echo "== $j"
-    "$j"
-    echo "== $j passed"
-  done
+(( $# )) || set -- server policy alerts client
+for job; do
+  echo "== $job"
+  "$job"
+  echo "== $job passed"
 done

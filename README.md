@@ -78,7 +78,14 @@ A token, decoded:
 
 ## Try it
 
-With the server running (see [Development](#development)) and a signed-in session:
+All of it on one machine, with dashboards and traces ([`ops/`](ops/README.md)):
+
+```bash
+docker compose up --build -d
+scripts/try.sh   # a grant, a token, checks, a revocation, and the trace of one check
+```
+
+Or call by call, with a signed-in session:
 
 ```bash
 # The person lets scheduler-7 create events on their calendar
@@ -122,6 +129,7 @@ curl localhost:8080/v1/revoke -d token=$TOKEN
 | `server/cmd/katana-audit` | Moves audit events into ClickHouse |
 | `server/cmd/katana-bench` | Load generators for the benchmarks |
 | `bench/` | How everything was measured, and every result |
+| `ops/` | Logs, metrics, traces: dashboard and alerts |
 | `infra/` | Running the API on AWS |
 | `client/` | The site: React, TypeScript, Vite, Tailwind CSS |
 

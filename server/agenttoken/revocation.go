@@ -30,6 +30,9 @@ type Revocation struct {
 	// at or before it are refused, later ones are not. iat has one-second
 	// resolution, so a token issued in the cutoff's own second is refused too.
 	At int64 `json:"at"`
+	// Made is when Katana recorded it, in Unix milliseconds, for measuring how
+	// long it takes to reach a verifier. 0 if unknown; checks never read it.
+	Made int64 `json:"made,omitempty"`
 }
 
 // Apply makes v refuse what r revokes, from its next check on, cached tokens

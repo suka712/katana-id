@@ -22,13 +22,18 @@
 // bus: the token's user, agent, task and id, the action and the rule that
 // decided, and the outcome. katana-audit moves them into ClickHouse.
 // Recording never holds up an answer; see package audit.
+//
+// Logs are JSON on standard error (LOG_LEVEL, LOG_FORMAT). With -metrics it
+// serves Prometheus metrics. With OTEL_EXPORTER_OTLP_ENDPOINT set it traces
+// a sample of requests, or those whose traceparent header says so.
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	_ "net/http/pprof" // served only on -pprof
 	"os"
@@ -43,6 +48,7 @@ import (
 
 	"gitlab.com/nauri/katana-id/server/agenttoken"
 	"gitlab.com/nauri/katana-id/server/audit"
+	"gitlab.com/nauri/katana-id/server/internal/obs"
 	"gitlab.com/nauri/katana-id/server/policy"
 	"gitlab.com/nauri/katana-id/server/revbus"
 )
@@ -59,32 +65,40 @@ func main() {
 	policyFile := flag.String("policy", "", "rules deciding what each good token may do (see package policy); SIGHUP reloads")
 	auditOn := flag.Bool("audit", false, "record every answer as an audit event on the bus (needs -nats)")
 	node := flag.String("node", "", "this verifier's name in audit events (default: the host name)")
+	metricsAddr := flag.String("metrics", "", "serve Prometheus metrics at /metrics here, e.g. :9464 (off by default)")
 	flag.Parse()
+	obs.SetupLogs(os.Stderr, "katana-verifier")
 	if *pprofAddr != "" {
-		go func() { log.Println(http.ListenAndServe(*pprofAddr, nil)) }() // DefaultServeMux: profiles only
+		go func() { slog.Error("pprof", "err", http.ListenAndServe(*pprofAddr, nil)) }() // DefaultServeMux: profiles only
 	}
 	if *issuer == "" || *jwks == "" || *auditOn && *natsURL == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
 
+	flushTraces, err := obs.SetupTraces(context.Background(), "katana-verifier")
+	if err != nil {
+		obs.Fatal("traces", err)
+	}
+	metrics := obs.NewMetrics()
+
 	stop := make(chan struct{})
 	var keys agenttoken.KeySource
 	if strings.HasPrefix(*jwks, "http://") || strings.HasPrefix(*jwks, "https://") {
 		rk, err := agenttoken.NewRemoteKeys(context.Background(), *jwks)
 		if err != nil {
-			log.Fatalf("fetch JWKS: %v", err)
+			obs.Fatal("fetch JWKS", err)
 		}
-		go rk.RefreshEvery(5*time.Minute, stop, func(err error) { log.Printf("refresh JWKS: %v", err) })
+		go rk.RefreshEvery(5*time.Minute, stop, func(err error) { slog.Warn("refresh JWKS", "err", err) })
 		keys = rk
 	} else {
 		data, err := os.ReadFile(*jwks)
 		if err != nil {
-			log.Fatal(err)
+			obs.Fatal("read JWKS", err)
 		}
 		set, err := agenttoken.ParseJWKS(data)
 		if err != nil {
-			log.Fatal(err)
+			obs.Fatal("read JWKS", err)
 		}
 		keys = set
 	}
@@ -92,11 +106,11 @@ func main() {
 	v := agenttoken.NewVerifier(agenttoken.Config{Issuer: *issuer, Keys: keys, CacheSize: *cacheSize})
 	go v.SweepEvery(time.Minute, stop)
 
-	var opts []agenttoken.HandlerOption
+	opts := []agenttoken.HandlerOption{agenttoken.WithStages(obs.Stages)}
 	if *policyFile != "" {
 		p, err := loadPolicy(*policyFile)
 		if err != nil {
-			log.Fatal(err)
+			obs.Fatal("policy", err)
 		}
 		live := policy.NewLive(p)
 		go reloadOnHangup(*policyFile, live, stop)
@@ -107,19 +121,23 @@ func main() {
 		var err error
 		nc, err = nats.Connect(*natsURL, nats.Name("katana-verifier"), nats.MaxReconnects(-1))
 		if err != nil {
-			log.Fatalf("bus: %v", err)
+			obs.Fatal("bus", err)
 		}
 	}
 	var em *audit.Emitter
+	record := metrics.Verified
 	if *auditOn {
-		em = startAudit(nc, *node, *policyFile != "")
-		opts = append(opts, agenttoken.WithRecorder(recorder(em, *policyFile != "")))
+		em = startAudit(nc, *node)
+		metrics.Emitter(em)
+		record = recorder(em, *policyFile != "", metrics)
 	}
+	opts = append(opts, agenttoken.WithRecorder(record))
 	verify := agenttoken.VerifyHandler(v, *audience, opts...)
 	stale := func() time.Duration { return 0 }
 	if nc != nil {
-		f := follow(nc, v, stop)
+		f := follow(nc, v, metrics.Applied, stop)
 		stale = f.Down
+		metrics.BusDown(f.Down)
 		if *maxStale > 0 {
 			verify = refuseWhenStale(verify, f, *maxStale)
 		}
@@ -135,7 +153,13 @@ func main() {
 		}
 		w.Write([]byte("ok"))
 	})
-	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
+	srv := &http.Server{Addr: *addr, Handler: instrument(mux, metrics), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
+	if *metricsAddr != "" {
+		mux := http.NewServeMux()
+		mux.Handle("GET /metrics", metrics.Handler())
+		internal := &http.Server{Addr: *metricsAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+		go func() { obs.Fatal("metrics", internal.ListenAndServe()) }()
+	}
 
 	stopped := make(chan struct{})
 	go func() {
@@ -148,18 +172,35 @@ func main() {
 		srv.Shutdown(ctx) // the last answers, then the last events, then the bus
 		if em != nil {
 			st := em.Close(ctx)
-			log.Printf("audit: %d events, %d published, %d dropped", st.Emitted, st.Published, st.Dropped)
+			slog.Info("audit: stopped", "emitted", st.Emitted, "published", st.Published, "dropped", st.Dropped)
 		}
 		close(stop)
 		if nc != nil {
 			nc.Close()
 		}
+		flushTraces(ctx)
 	}()
-	log.Printf("katana-verifier on %s, trusting %s", *addr, *issuer)
-	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
-		log.Fatal(err)
+	slog.Info("listening", "addr", *addr, "issuer", *issuer, "metrics", *metricsAddr)
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		obs.Fatal("listen", err)
 	}
 	<-stopped // the last events are out
+}
+
+// instrument gives every request an id, metrics and a span. Checks are
+// logged at debug level only: the audit log is their record.
+func instrument(mux *http.ServeMux, m *obs.Metrics) http.Handler {
+	return obs.HTTP{
+		Metrics: m,
+		Route: func(r *http.Request) string {
+			_, path, ok := strings.Cut(r.Pattern, " ") // "GET /health"
+			if !ok {
+				return r.Pattern
+			}
+			return path
+		},
+		Quiet: map[string]bool{"/v1/verify": true, "/health": true},
+	}.Wrap(mux)
 }
 
 func loadPolicy(path string) (*policy.Policy, error) {
@@ -184,20 +225,20 @@ func reloadOnHangup(path string, live *policy.Live, stop chan struct{}) {
 		case <-hup:
 			p, err := loadPolicy(path)
 			if err != nil {
-				log.Printf("policy: kept the rules in force: %v", err)
+				slog.Error("policy: kept the rules in force", "err", err)
 				continue
 			}
 			live.Set(p)
-			log.Printf("policy: reloaded %s", path)
+			slog.Info("policy: reloaded", "file", path)
 		}
 	}
 }
 
-func startAudit(nc *nats.Conn, node string, decides bool) *audit.Emitter {
+func startAudit(nc *nats.Conn, node string) *audit.Emitter {
 	if node == "" {
 		h, err := os.Hostname()
 		if err != nil {
-			log.Fatalf("audit: %v (name this verifier with -node)", err)
+			obs.Fatal("audit: name this verifier with -node", err)
 		}
 		node = h
 	}
@@ -209,23 +250,24 @@ func startAudit(nc *nats.Conn, node string, decides bool) *audit.Emitter {
 	}, node)
 	js, err := jetstream.New(nc)
 	if err != nil {
-		log.Fatalf("audit: %v", err)
+		obs.Fatal("audit", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	em, err := audit.NewEmitter(ctx, js, audit.EmitterOptions{Node: node}, audit.StreamOptions{})
 	if err != nil {
-		log.Fatalf("audit: %v", err)
+		obs.Fatal("audit", err)
 	}
-	log.Printf("audit: recording as %s", em.Node())
+	slog.Info("audit: recording", "node", em.Node())
 	return em
 }
 
-// recorder turns each answer into an event: a decide event when a policy
-// judged a good token, a verify event otherwise.
-func recorder(em *audit.Emitter, decides bool) func(*agenttoken.Outcome) {
+// recorder counts each answer and turns it into an event: a decide event
+// when a policy judged a good token, a verify event otherwise.
+func recorder(em *audit.Emitter, decides bool, m *obs.Metrics) func(*agenttoken.Outcome) {
 	return func(o *agenttoken.Outcome) {
-		e := audit.Event{Kind: audit.KindVerify, Outcome: o.Code, Audience: o.Audience, Rule: o.Rule}
+		m.Verified(o)
+		e := audit.Event{Kind: audit.KindVerify, Outcome: o.Code, Audience: o.Audience, Rule: o.Rule, Trace: audit.TraceParent(o.Request.Context())}
 		if c := o.Claims; c != nil {
 			e.User, e.Agent, e.Task, e.TokenID = c.Subject, c.Actor.Subject, c.TaskID, c.ID
 			if decides {
@@ -240,21 +282,21 @@ func recorder(em *audit.Emitter, decides bool) func(*agenttoken.Outcome) {
 // follow follows the revocation bus and waits until every revocation that
 // still matters is applied: until then the verifier could accept a revoked
 // token.
-func follow(nc *nats.Conn, v *agenttoken.Verifier, stop chan struct{}) *revbus.Follower {
+func follow(nc *nats.Conn, v *agenttoken.Verifier, onApply func(agenttoken.Revocation), stop chan struct{}) *revbus.Follower {
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		<-stop
 		cancel()
 	}()
-	f, err := revbus.Follow(ctx, nc, v, nil)
+	f, err := revbus.Follow(ctx, nc, v, onApply)
 	if err != nil {
-		log.Fatalf("revocation bus: %v", err)
+		obs.Fatal("revocation bus", err)
 	}
 	select {
 	case <-f.Ready():
-		log.Printf("revocation bus: caught up, %d revocations applied", f.Applied())
+		slog.Info("revocation bus: caught up", "applied", f.Applied())
 	case <-time.After(30 * time.Second):
-		log.Fatal("revocation bus: not caught up after 30s")
+		obs.Fatal("revocation bus", errors.New("not caught up after 30s"))
 	}
 	return f
 }

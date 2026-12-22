@@ -1,0 +1,36 @@
+# Alerts on what users would notice: slow checks, tokens that stay good after
+# being revoked, and a hole in the audit log. alerts_test.yml tests them:
+#   promtool test rules ops/prometheus/alerts_test.yml
+groups:
+  - name: katana
+    rules:
+      - alert: VerifySlow
+        # The check itself takes microseconds. 2 ms means the process is out
+        # of CPU or stuck behind something.
+        expr: >
+          histogram_quantile(0.99, sum by (job, le) (rate(katana_verify_duration_seconds_bucket[5m]))) > 0.002
+          and sum by (job) (rate(katana_verify_duration_seconds_count[5m])) > 1
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.job }}: verify p99 is {{ $value | humanizeDuration }}, over 2 ms"
+      - alert: RevocationsLate
+        # Until a revocation arrives, a revoked token keeps working.
+        expr: >
+          histogram_quantile(0.99, sum by (job, instance, le) (rate(katana_revocation_lag_seconds_bucket[5m]))) > 1
+          or max by (job, instance) (katana_revocation_bus_down_seconds) > 10
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.instance }}: revocations are over 1 s late, or the bus has been gone over 10 s"
+      - alert: AuditEventsLost
+        expr: sum by (instance) (increase(katana_audit_events_total{state="dropped"}[10m])) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.instance }} dropped {{ $value | humanize }} audit events in 10 minutes"
+      - alert: AuditBacklogGrowing
+        expr: katana_audit_backlog_batches > 1000 and deriv(katana_audit_backlog_batches[10m]) > 0
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $value | humanize }} audit batches wait for ClickHouse, and more come than go"

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
-	"log"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -142,6 +142,16 @@ func (in *Ingester) ackFloor(ctx context.Context) (uint64, error) {
 	return info.AckFloor.Stream, nil
 }
 
+// Backlog is how many batches wait on the stream, delivered or not, until
+// ClickHouse has them.
+func (in *Ingester) Backlog(ctx context.Context) (uint64, error) {
+	info, err := in.cons.Info(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return info.NumPending + uint64(info.NumAckPending), nil
+}
+
 // Stats returns the counts so far.
 func (in *Ingester) Stats() IngestStats {
 	return IngestStats{
@@ -157,6 +167,7 @@ type chunk struct {
 	events  uint64
 	seqs    []uint64 // stream sequences of its batches
 	msgs    []jetstream.Msg
+	traces  []received
 	started time.Time
 }
 
@@ -224,7 +235,7 @@ func (in *Ingester) read(ctx context.Context, it jetstream.MessagesContext, out 
 			return err
 		default:
 			if ctx.Err() == nil {
-				log.Printf("audit: reading the stream: %v", err)
+				slog.Warn("audit: reading the stream", "err", err)
 			}
 		}
 		if c != nil && (c.events >= uint64(in.o.FlushRows) || time.Since(c.started) >= in.o.FlushEvery) {
@@ -270,9 +281,10 @@ func (in *Ingester) take(c *chunk, msg jetstream.Msg) *chunk {
 	n, err := in.encode(c, msg.Data(), seq)
 	if err != nil {
 		in.badBatches.Add(1)
-		log.Printf("audit: dropped batch %d from %s: %v", seq, msg.Subject(), err)
+		slog.Error("audit: dropped an unreadable batch", "stream_seq", seq, "subject", msg.Subject(), "err", err)
 	}
 	c.events += uint64(n)
+	c.traces = append(c.traces, receivedTraces(msg, seq)...)
 	in.readNanos.Add(uint64(time.Since(t0)))
 	return c
 }
@@ -325,10 +337,11 @@ func (in *Ingester) store(ctx context.Context, c *chunk) {
 		if err == nil {
 			in.inserts.Add(1)
 			in.insertNanos.Add(uint64(time.Since(t0)))
+			traceStored(c, t0, time.Now())
 			break
 		}
 		in.retries.Add(1)
-		log.Printf("audit: insert of %d events failed, retrying: %v", c.events, err)
+		slog.Warn("audit: insert failed, retrying", "events", c.events, "err", err)
 		select {
 		case <-ctx.Done():
 			// Not acknowledged: the stream delivers these batches again.
@@ -351,7 +364,7 @@ func (in *Ingester) store(ctx context.Context, c *chunk) {
 	}
 	if failed > 0 {
 		// The stream delivers those again, and they are acknowledged then.
-		log.Printf("audit: %d of %d acknowledgements failed", failed, len(acks))
+		slog.Warn("audit: acknowledgements failed", "failed", failed, "of", len(acks))
 	}
 }
 

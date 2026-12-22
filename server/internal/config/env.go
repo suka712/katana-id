@@ -1,7 +1,7 @@
 package config
 
 import (
-	"log"
+	"log/slog"
 	"os"
 	"strconv"
 )
@@ -14,6 +14,7 @@ const (
 	TrustedProxies = "TRUSTED_PROXIES"
 	IssuerURL      = "ISSUER_URL"
 	NatsURL        = "NATS_URL"
+	MetricsAddr    = "METRICS_ADDR"
 )
 
 type Env struct {
@@ -29,6 +30,9 @@ type Env struct {
 	// Katana nodes and verifiers. Empty: a NATS server inside this process,
 	// enough for one node.
 	NatsURL string
+	// MetricsAddr is optional: where to serve Prometheus metrics, such as
+	// ":9464". Empty: nowhere. Keep it unreachable from outside.
+	MetricsAddr string
 }
 
 func LoadEnv() *Env {
@@ -41,7 +45,7 @@ func LoadEnv() *Env {
 
 	for _, env := range required {
 		if os.Getenv(env) == "" {
-			log.Fatalf("Missing required env: %s", env)
+			fatal("missing required env " + env)
 		}
 	}
 
@@ -49,7 +53,7 @@ func LoadEnv() *Env {
 	if v := os.Getenv(TrustedProxies); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
-			log.Fatalf("%s must be a whole number, 0 or more", TrustedProxies)
+			fatal(TrustedProxies + " must be a whole number, 0 or more")
 		}
 		proxies = n
 	}
@@ -67,5 +71,11 @@ func LoadEnv() *Env {
 		TrustedProxies: proxies,
 		IssuerURL:      issuer,
 		NatsURL:        os.Getenv(NatsURL),
+		MetricsAddr:    os.Getenv(MetricsAddr),
 	}
+}
+
+func fatal(msg string) {
+	slog.Error(msg)
+	os.Exit(1)
 }
