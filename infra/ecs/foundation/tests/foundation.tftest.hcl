@@ -80,7 +80,7 @@ run "secrets_stay_out_of_the_state" {
     condition     = aws_ssm_parameter.signing_secret.value_wo_version == 1 && aws_ssm_parameter.redis_password.value_wo_version == 1 && aws_elasticache_replication_group.redis.auth_token == null
     error_message = "Write-only arguments keep them out."
   }
-  # What infra/service gets is where the secrets are, not what they are.
+  # What infra/ecs/service gets is where the secrets are, not what they are.
   assert {
     condition     = alltrue([for name, arn in jsondecode(aws_ssm_parameter.service.value).secrets : arn == "arn:aws:ssm:ap-southeast-1:123456789012:parameter/katana/${name}"])
     error_message = "Secrets go by ARN."

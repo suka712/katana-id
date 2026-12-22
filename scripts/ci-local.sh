@@ -57,7 +57,7 @@ terraform() {
   docker run --rm -v "$PWD/infra:/src:ro" --entrypoint sh hashicorp/terraform:1.17.3 -euc '
     mkdir /infra && cd /src && tar --exclude=.terraform -cf - . | tar -xf - -C /infra && cd /infra
     terraform fmt -check -recursive -diff
-    for d in foundation service; do
+    for d in box ecs/foundation ecs/service; do
       terraform -chdir=$d init -backend=false -input=false -lockfile=readonly >/dev/null
       terraform -chdir=$d validate
       terraform -chdir=$d test

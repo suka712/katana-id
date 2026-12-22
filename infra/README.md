@@ -1,135 +1,143 @@
 # KatanaID on AWS
 
-Terraform for the API: ECS Fargate behind a load balancer, in Singapore. The
+The API runs on one Lightsail server in Singapore, for **$7 a month**. The
 database is on Neon and isn't managed here, so no `terraform destroy` can reach
 it.
 
-> **Not applied yet.** What serves today is one Lightsail container, last
-> deployed by the script this replaces. [Moving over](#moving-over) has the steps.
-> They start billing: about **$70 a month** instead of about $7.
-
-| Directory | What | Who applies it |
-|---|---|---|
-| [`foundation/`](foundation) | Network, load balancer and certificate, Redis, secrets, roles, alarms | A person, rarely |
-| [`service/`](service) | The API itself: which commit runs, how many replicas | The pipeline's `deploy` job |
-
-They are apart so that CI needs few rights: its role can put a new version into
-the one service, and can't touch the network, the secrets or itself.
+> **Not applied yet.** What serves today is an older version in one Lightsail
+> container, also $7. [Moving over](#moving-over) has the steps.
 
 ```
-           api.katanaid.com
-                  │ https
-          load balancer            public subnets, two zones
-            ┌─────┴─────┐
-         server       server       2 to 4 tasks; only the load balancer gets in
-            ├───────────┤
-          Redis       Neon         Redis: private subnets, TLS and a password
+        api.katanaid.com
+               │ https
+  ┌────────────┴────────────┐
+  │          nginx          │   gets and renews its own certificate
+  │   ┌────────┼────────┐   │
+  │ server   server   server│   three replicas
+  │   └────────┼────────┘   │
+  │          Redis          │   rate limits, revocations
+  └────────────┬────────────┘
+             Neon
 ```
 
-[`ops/README.md`](../ops/README.md#replicas) has how the replicas work together.
+| In [`box/`](box) | What |
+|---|---|
+| `main.tf` | The server, its address, its firewall, and the pipeline's way in |
+| `setup.sh` | Runs once on a new server: Docker, security updates, two secrets |
+| `compose.yaml`, `nginx.conf` | What runs on it |
+| `deploy.sh` | Puts a commit on it; `roll.sh` is the half that runs there |
+
+A replica can crash or be replaced without a failed request, and so can Redis
+([`ops/README.md`](../ops/README.md#replicas)). **The server itself is the weak
+point:** if it goes down, so does the API until it is back, and there is no second
+one to add under load. [`ecs/`](ecs) is the version without that problem, for
+about $70 a month.
 
 ## Deploying
 
 Merging to `main` builds the image. Deploying it is a decision: start the
-pipeline's `deploy` job. It applies `service/` with that commit, and waits. New
-tasks have to pass `/health` before old ones stop; if they never do, ECS goes back
-to the last version and the job fails.
-
-To roll back, or without CI, signed in to AWS:
+pipeline's `deploy` job. Or, signed in to AWS (`aws login`):
 
 ```bash
-cd infra/service && terraform init
-terraform apply -var image_tag=<full commit SHA>
+infra/box/deploy.sh <full commit SHA>     # an older one rolls back
 ```
 
-Migrations run at start-up and are not rolled back.
+Each replica in turn is taken out of nginx, replaced, and put back once it passes
+`/health`. If one never does, those already changed go back to the last version
+and the deploy fails. Migrations run at start-up and are not rolled back.
+
+Until CI has minutes again, someone has to build the image:
+
+```bash
+SHA=$(git rev-parse origin/main); IMAGE=registry.gitlab.com/nauri/katana-id/server:$SHA
+DIR=$(mktemp -d) && git archive $SHA server | tar -x -C $DIR && docker build --platform linux/amd64 -t $IMAGE $DIR/server
+docker push $IMAGE     # after: docker login registry.gitlab.com
+```
+
+A deploy that changes nginx's or Redis's version, or `compose.yaml`'s settings for
+them, restarts that one: about a second offline for nginx, nothing for Redis.
 
 ## Moving over
 
 Signed in to AWS as an administrator, with Terraform 1.11 or later.
 
 ```bash
-export AWS_REGION=ap-southeast-1
-
 # 1. Where Terraform keeps its state
+export AWS_REGION=ap-southeast-1
 aws s3 mb s3://katana-terraform-387219500825
 aws s3api put-bucket-versioning --bucket katana-terraform-387219500825 --versioning-configuration Status=Enabled
 
-# 2. Two secrets come from outside. Both are there if Lightsail works; to set one:
-read -rs "v?DB_URL: " && aws ssm put-parameter --name /katana/DB_URL --type SecureString --overwrite --value "$v"; unset v
-
-# 3. The certificate. Add the CNAME it prints at the DNS host; it must stay there for renewals.
-cd infra/foundation && terraform init
-terraform apply -target=aws_acm_certificate.api
-
-# 4. Everything else: billing starts here
-terraform apply                      # -var alert_email=you@example.com for alarms
-
-# 5. The API: the deploy job on main, or
-cd ../service && terraform init
-terraform apply -var image_tag="$(git rev-parse origin/main)"
-
-# 6. Try it before anyone is sent there
-LB=$(terraform -chdir=../foundation output -raw load_balancer)
-curl --connect-to "api.katanaid.com:443:$LB:443" https://api.katanaid.com/health
+# 2. The server. Billing starts here. It prints the address.
+cd infra/box && terraform init && terraform apply
 ```
 
-7. At the DNS host, point `api.katanaid.com` (CNAME) at the load balancer.
-8. Build the site with `VITE_API_URL=https://api.katanaid.com`.
-9. When nothing calls Lightsail any more, remove it and its role:
-   `aws lightsail delete-container-service --service-name katana-api`, and
-   `katana-ci-deploy` in IAM.
+3. At the DNS host, add an **A record** for `api.katanaid.com` with that address.
+   nginx needs it to get the certificate. No AAAA record: the server has no IPv6.
 
-Both can run at once on the same database. But Lightsail makes its own signing
-keys, so each refuses the other's tokens and doesn't hear its revocations: move
-the site and the agents together.
+```bash
+# 4. The API, once DNS answers and the server has had a few minutes to set up
+infra/box/deploy.sh --secrets
+infra/box/deploy.sh "$(git rev-parse origin/main)"
+curl https://api.katanaid.com/health     # the certificate can take a minute
+```
 
-`DB_URL` must be Neon's **direct** connection string (no `-pooler` in the host),
-because migrations hold a session lock. Remove `channel_binding=require` from it:
-the migration driver rejects it. Keep `sslmode=require`.
+5. Build the site with `VITE_API_URL=https://api.katanaid.com`.
+6. When nothing calls the old container any more, remove it, which ends its $7:
+   `aws lightsail delete-container-service --service-name katana-api`. Its role
+   `katana-ci-deploy` in IAM can go too.
 
-**Until then**, the script still works for Lightsail:
-`git show 1c8a7c9:infra/deploy.sh > deploy.sh && bash deploy.sh <full commit SHA>`.
+Both can run at once on the same database. But each has its own signing keys, so
+it refuses the other's tokens and doesn't hear its revocations: move the site and
+the agents together.
 
-**After the first deploy**, check `TRUSTED_PROXIES` (1, the load balancer). Send
-four requests to `/v1/normalize/datetime`, each with a different made-up
+**After the first deploy**, check that rate limits see who is calling. Send four
+requests to `/v1/normalize/datetime`, each with a different made-up
 `X-Forwarded-For`: the fourth must be a 429. From another network, the first must
 not be.
 
+**Until then**, the old script still deploys to the container:
+`git show 1c8a7c9:infra/deploy.sh > deploy.sh && bash deploy.sh <full commit SHA>`.
+
 ## Secrets
 
-They are in SSM Parameter Store under `/katana/`, and ECS reads them when it
-starts a task. Terraform writes `SIGNING_SECRET` and `REDIS_PASSWORD` itself,
-through write-only arguments, so they are in no state file or plan. To change
-one, raise its `value_wo_version` in `foundation/secrets.tf`, apply, and deploy.
-A new signing secret ends all live tokens.
+| | Where from | To change it |
+|---|---|---|
+| `DB_URL`, `RESEND_API_KEY` | SSM Parameter Store, under `/katana/`. A person puts them there. | Set it as below, then `deploy.sh --secrets` and deploy |
+| `SIGNING_SECRET`, `REDIS_PASSWORD` | Made on the server when it is set up. They never leave it. | Make a new server |
 
-## What it costs
+```bash
+read -rs "v?DB_URL: " && aws ssm put-parameter --name /katana/DB_URL --type SecureString --overwrite --value "$v"; unset v
+```
 
-List prices for Singapore on Dec 22, 2026, 730 hours a month, before traffic:
+None is in Terraform's state. On the server they are in `/etc/katana`, for root
+only. `DB_URL` must be Neon's **direct** connection string (no `-pooler` in the
+host), because migrations hold a session lock. Remove `channel_binding=require`
+from it: the migration driver rejects it. Keep `sslmode=require`.
 
-| | $ a month |
-|---|---|
-| Two tasks, 0.25 vCPU and 0.5 GB each | 22.49 |
-| Load balancer | 18.40 |
-| Four public IPv4 addresses | 14.60 |
-| Redis (Valkey), one `cache.t4g.micro` | 14.02 |
-| **Together** | **about 70** |
+SSH uses keys Lightsail hands out for a few minutes to whoever AWS lets ask. The
+pipeline may ask, from `main` only, and nothing else. Whoever gets in is root.
 
-Scaling up to four tasks adds at most $30. A NAT gateway would let the tasks do
-without public addresses, for over $40.
+## Looking after it
+
+- **Security updates** install themselves. One that needs a restart gets it at 3 in
+  the morning, Vietnam time: about a minute offline.
+- **A broken server** is replaced, not repaired. It keeps its address:
+  `terraform apply -replace=aws_lightsail_instance.box`, then step 4. Live tokens
+  end; agents ask for new ones.
+- **Logs:** `docker compose logs` in `/opt/katana`. The Lightsail console has a
+  terminal.
+- **Nobody is told when it goes down.** An uptime check on
+  `https://api.katanaid.com/health` is still to be set up.
 
 ## Checked, and not
 
-`terraform test` in each directory runs without an AWS account. It checks what
-the configuration asks for: who can reach what, no secrets in the clear, CI's
-rights. CI runs it with `fmt` and `validate`.
+[`scripts/test-box.sh`](../scripts/test-box.sh) rehearses all of it on one machine,
+with a pretend AWS: a bare Ubuntu runs `setup.sh`, and `deploy.sh` puts the API on
+it over SSH with a certificate from Let's Encrypt's test server. Then it deploys a
+good build and one that doesn't start, under load. On a Mac (Dec 22, 2026), all
+894,250 requests were answered: 507,400 checks of a token from before the deploy,
+and 386,850 POSTs that nginx may not repeat.
 
-Nothing here has met AWS yet: there has been no `plan` against the account. Most
-likely to need a fix on first use is the CI role, whose permissions are written
-from the provider's source and AWS's documentation.
-
-Left out on purpose: a second Redis node (losing Redis is survivable, and
-tested), VPC flow logs, a firewall in front of the load balancer. Not there yet:
-something to collect the metrics in `ops/`, and the audit log with its NATS and
-ClickHouse.
+Nothing here has met AWS yet: no `plan` against the account, and no speed measured
+on a server this small. At 1,000 checks a second on a Mac, the three replicas,
+nginx and Redis peaked at 201 MiB together, of the server's 1 GB.
