@@ -70,7 +70,7 @@ func run(env *config.Env) error {
 		return err
 	}
 
-	rdb, err := connectRedis(env.RedisURL)
+	rdb, err := connectRedis(env.RedisURL, env.RedisPassword)
 	if err != nil {
 		return err
 	}
@@ -117,13 +117,16 @@ func run(env *config.Env) error {
 
 // connectRedis returns nil without a URL: this server runs alone. It doesn't
 // wait for Redis: the server can do without it for a while.
-func connectRedis(url string) (*redis.Client, error) {
+func connectRedis(url, password string) (*redis.Client, error) {
 	if url == "" {
 		return nil, nil
 	}
 	o, err := redis.ParseURL(url)
 	if err != nil {
 		return nil, errors.New("REDIS_URL is not a redis:// or rediss:// URL") // err may quote its password
+	}
+	if password != "" {
+		o.Password = password
 	}
 	o.ContextTimeoutEnabled = true
 	o.DialTimeout, o.DialerRetries, o.MaxRetries = time.Second, 1, 1

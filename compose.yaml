@@ -28,6 +28,7 @@ services:
   server:
     build: { context: server, target: server }
     deploy: { replicas: 3 }
+    read_only: true # as on AWS
     environment:
       <<: *tracing
       DB_URL: postgres://katana:dev-only@postgres:5432/katana?sslmode=disable
@@ -37,6 +38,7 @@ services:
       ISSUER_URL: http://localhost:8080
       TRUSTED_PROXIES: "1" # lb
       REDIS_URL: redis://redis:6379/0
+      REDIS_PASSWORD: dev-only
       SIGNING_SECRET: dev-only-dev-only-dev-only-dev-only
       NATS_URL: nats://nats:4222
       METRICS_ADDR: ":9464"
@@ -85,8 +87,8 @@ services:
   # start over, and revocations are in Postgres.
   redis:
     image: redis:8-alpine
-    command: [redis-server, --save, "", --maxmemory, 64mb, --maxmemory-policy, volatile-ttl]
-    healthcheck: { test: [CMD, redis-cli, ping], interval: 2s, retries: 30 }
+    command: [redis-server, --requirepass, dev-only, --save, "", --maxmemory, 64mb, --maxmemory-policy, volatile-ttl]
+    healthcheck: { test: [CMD, redis-cli, -a, dev-only, --no-auth-warning, ping], interval: 2s, retries: 30 }
 
   nats:
     image: nats:2.15-alpine

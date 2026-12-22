@@ -94,6 +94,27 @@ alerts:
     - promtool check config prometheus.yml
     - promtool test rules alerts_test.yml
 
+.terraform:
+  image:
+    name: hashicorp/terraform:1.17.3
+    entrypoint: [""]
+
+# The Terraform is well formed and asks for the right things. Needs no AWS account.
+terraform:
+  extends: .terraform
+  stage: check
+  rules:
+    - changes: [infra/**/*, .gitlab-ci.yml]
+  script:
+    - cd infra
+    - terraform fmt -check -recursive -diff
+    - |
+      for d in foundation service; do
+        terraform -chdir=$d init -backend=false -input=false -lockfile=readonly
+        terraform -chdir=$d validate
+        terraform -chdir=$d test
+      done
+
 client:
   stage: check
   image: node:22
@@ -123,8 +144,7 @@ server-image:
   services: [docker:28-dind]
   variables:
     IMAGE: $CI_REGISTRY_IMAGE/server:$CI_COMMIT_SHA
-  # Only when the server could have changed: until SIGNING_SECRET is set there,
-  # a deploy makes new signing keys and ends every live agent token.
+  # Only when what a deploy runs could have changed.
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: [server/**/*, infra/**/*, .gitlab-ci.yml]
@@ -133,16 +153,14 @@ server-image:
     - docker build -t "$IMAGE" server
     - docker push "$IMAGE"
 
-# Deploys a main commit once its image is built and someone starts the job. AWS trusts this job through
-# GitLab's OIDC token, for this project's main branch only (role
-# katana-ci-deploy: read the two /katana secrets, deploy to Lightsail): no AWS
-# keys are stored in GitLab. Lightsail keeps the old version serving until the
-# new one passes its health check, so a bad build fails here without an outage.
+# Deploys a main commit once its image is built and someone starts the job.
+# AWS trusts this job through GitLab's OIDC token, for this project's main
+# branch only: no AWS keys are stored in GitLab. The role is infra/foundation's
+# and may only change this one service. Old tasks serve until new ones are
+# healthy, so a bad build fails here without an outage.
 deploy:
+  extends: .terraform
   stage: deploy
-  image:
-    name: public.ecr.aws/aws-cli/aws-cli:2.44.3
-    entrypoint: [""]
   needs: [server-image]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -153,15 +171,17 @@ deploy:
   resource_group: production
   environment:
     name: production
-    url: https://katana-api.7ybs29zvz0w6c.ap-southeast-1.cs.amazonlightsail.com
+    url: https://api.katanaid.com
   id_tokens:
     AWS_ID_TOKEN:
       aud: https://gitlab.com
   variables:
     AWS_REGION: ap-southeast-1
-    AWS_ROLE_ARN: arn:aws:iam::387219500825:role/katana-ci-deploy
+    AWS_ROLE_ARN: arn:aws:iam::387219500825:role/katana-ci-service
     AWS_ROLE_SESSION_NAME: gitlab-$CI_PIPELINE_ID
     AWS_WEB_IDENTITY_TOKEN_FILE: /tmp/aws-web-identity-token
   script:
     - printf '%s' "$AWS_ID_TOKEN" > "$AWS_WEB_IDENTITY_TOKEN_FILE"
-    - bash infra/deploy.sh "$CI_COMMIT_SHA"
+    - cd infra/service
+    - terraform init -input=false
+    - terraform apply -input=false -auto-approve -var "image_tag=$CI_COMMIT_SHA"

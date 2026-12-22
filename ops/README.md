@@ -36,14 +36,14 @@ memory, so any of them can answer any request, and any of them can die:
 
 `scripts/test-scale.sh` proves it: `kill -9` on one replica, then on Redis, with
 1,000 checks a second running and an agent getting, using and revoking tokens.
-Dev-only, on a MacBook Air (Dec 22, 2026), the worse of two runs:
+Dev-only, on a MacBook Air (Dec 22, 2026), the worst of three runs:
 
 | | |
 |---|---|
 | Requests that failed, of 30,000 checks and 120 token round trips | **0** |
 | Check through nginx, p50 / p99 | 0.7 ms / 2.0 ms |
 | After a revocation is answered, until the last of three replicas refuses the token | at most 0.5 ms in 50 |
-| The same while Redis is down | up to 1.2 s |
+| The same while Redis is down | up to 1.35 s |
 
 With nginx's second tries turned off, the same run fails: a check that was under
 way on the killed replica gets a 502.

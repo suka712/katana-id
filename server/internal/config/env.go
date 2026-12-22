@@ -16,6 +16,7 @@ const (
 	NatsURL        = "NATS_URL"
 	MetricsAddr    = "METRICS_ADDR"
 	RedisURL       = "REDIS_URL"
+	RedisPassword  = "REDIS_PASSWORD"
 	SigningSecret  = "SIGNING_SECRET"
 )
 
@@ -38,6 +39,9 @@ type Env struct {
 	// RedisURL is optional: what several replicas of the server share, rate
 	// limits and revocations. Empty: this one runs alone.
 	RedisURL string
+	// RedisPassword is optional: for keeping it apart from the URL, which isn't
+	// a secret without it.
+	RedisPassword string
 	// SigningSecret is what replicas work out the token signing keys from, so
 	// that they have the same ones, and keep them over a restart: at least 32
 	// random characters. Needed with RedisURL. Empty: random keys, gone when
@@ -87,6 +91,7 @@ func LoadEnv() *Env {
 		NatsURL:        os.Getenv(NatsURL),
 		MetricsAddr:    os.Getenv(MetricsAddr),
 		RedisURL:       os.Getenv(RedisURL),
+		RedisPassword:  os.Getenv(RedisPassword),
 		SigningSecret:  os.Getenv(SigningSecret),
 	}
 }

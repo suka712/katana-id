@@ -3,7 +3,7 @@
 # throwaway databases. For when CI can't run, and before pushing.
 #
 #   scripts/ci-local.sh            every job
-#   scripts/ci-local.sh server     one job: server, policy, alerts or client
+#   scripts/ci-local.sh server     one job: server, policy, alerts, terraform or client
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -52,6 +52,18 @@ alerts() {
     promtool test rules alerts_test.yml'
 }
 
+terraform() {
+  # Copied: init writes next to the sources.
+  docker run --rm -v "$PWD/infra:/src:ro" --entrypoint sh hashicorp/terraform:1.17.3 -euc '
+    mkdir /infra && cd /src && tar --exclude=.terraform -cf - . | tar -xf - -C /infra && cd /infra
+    terraform fmt -check -recursive -diff
+    for d in foundation service; do
+      terraform -chdir=$d init -backend=false -input=false -lockfile=readonly >/dev/null
+      terraform -chdir=$d validate
+      terraform -chdir=$d test
+    done'
+}
+
 client() {
   # Copied, so the image does not share node_modules with this machine.
   docker run --rm -v "$PWD/client:/src:ro" -v katana-ci-pnpm:/pnpm node:22 bash -euc '
@@ -60,7 +72,7 @@ client() {
     pnpm install --frozen-lockfile && pnpm run build'
 }
 
-(( $# )) || set -- server policy alerts client
+(( $# )) || set -- server policy alerts terraform client
 for job; do
   echo "== $job"
   "$job"
