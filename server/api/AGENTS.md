@@ -75,31 +75,36 @@ so it tells a stranger nothing. Agent and user revocations are cutoffs in whole
 seconds: tokens issued at or before that second are refused, later ones work.
 
 Each revocation is recorded in the database, takes effect in Katana's own
-verifier at once, and goes out on the revocation bus (NATS JetStream) to every
-verifier that follows it. A verifier reads every revocation that still matters
-before it takes requests, then applies each new one as it arrives:
+verifiers at once, and goes out to every verifier that follows them. Following
+takes nothing but the public URL:
 
 ```sh
 katana-verifier -issuer https://api.katanaid.com -jwks https://api.katanaid.com/.well-known/jwks.json \
-  -audience calendar -nats nats://bus.internal:4222 -max-stale 30s
+  -audience calendar -revocations https://api.katanaid.com/v1/revocations -max-stale 30s
 ```
 
 ```go
-nc, _ := nats.Connect("nats://bus.internal:4222")
-follower, _ := revbus.Follow(ctx, nc, v, nil) // package server/revbus
-<-follower.Ready()                            // every revocation that still matters is applied
+follower := revbus.FollowFeed(ctx, "https://api.katanaid.com/v1/revocations", v, nil) // package server/revbus
+<-follower.Ready() // every revocation that still matters is applied
 ```
 
-With `-max-stale 30s`, katana-verifier refuses every token (503,
-`revocations_stale`) once it has lost the bus for 30 seconds, rather than accept
-tokens that may have been revoked meanwhile. Without it, it keeps checking with
-what it has. `bench/README.md` has how fast revocations reach a fleet.
+The feed is a stream of server-sent events: every revocation that still matters,
+then each new one as it is made. If the connection breaks, the verifier connects
+again and catches up. The feed is public, like the keys, so it names tokens,
+grants, agents and users only by a hash: a verifier recognises a token it is
+shown, and nobody else learns whom a revocation is about.
+[`openapi.yaml`](openapi.yaml) has the format, for other languages.
 
-Replicas of the Katana server hear each other's revocations through Redis
-(`REDIS_URL`). A server with neither Redis nor `NATS_URL` runs the bus inside its
-own process, which is enough for one node. The public API at
-api.katanaid.com is one node, so for now only its own `/v1/verify` hears its
-revocations. A feed over HTTPS for verifiers outside it comes next.
+With `-max-stale 30s`, katana-verifier refuses every token (503,
+`revocations_stale`) once it has been cut off from revocations for 30 seconds,
+rather than accept tokens that may have been revoked meanwhile. Without it, it
+keeps checking with what it has.
+
+Inside Katana's own network, verifiers can follow the bus instead (`-nats`, or
+`revbus.Follow`): NATS JetStream, which also carries the audit log.
+`bench/README.md` has how fast revocations reach a fleet that way. Replicas of the
+Katana server hear each other's through Redis (`REDIS_URL`). A server with neither
+runs the bus inside its own process, which is enough for one node.
 
 ## 5. Deciding what a token may do
 

@@ -153,6 +153,11 @@ func TestResponsesMatchSpec(t *testing.T) {
 	if w := call("POST", "/v1/revoke", "token="+tok, "Content-Type", form); w.Code != 200 {
 		t.Fatalf("revoke: %d", w.Code)
 	}
+	for _, event := range s.firstEvents() {
+		w := httptest.NewRecorder()
+		w.Body.WriteString(event)
+		matches("Revocation", w, 200)
+	}
 	if e := matches("InactiveToken", call("POST", "/v1/verify", "", good...), 401); e["error"] != "revoked" {
 		t.Fatalf("after revoke: %v", e)
 	}

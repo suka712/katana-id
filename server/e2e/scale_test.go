@@ -6,8 +6,10 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -24,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"gitlab.com/nauri/katana-id/server/agenttoken"
+	"gitlab.com/nauri/katana-id/server/revbus"
 )
 
 const (
@@ -128,19 +131,70 @@ func revoke(token string) error {
 	return nil
 }
 
-// refusedAt polls base until it refuses token, and says how long that took.
-func refusedAt(base, token string, within time.Duration) (time.Duration, error) {
-	start := time.Now()
-	for {
-		code, err := verify(base, token)
-		if code == http.StatusUnauthorized {
-			return time.Since(start), nil
-		}
-		if time.Since(start) > within {
-			return 0, fmt.Errorf("%s still answers %d (%v) %s after the revocation", base, code, err, within)
-		}
-		time.Sleep(500 * time.Microsecond)
+// refusedBy asks the verifier at base about token.
+func refusedBy(base, token string) func() bool {
+	return func() bool {
+		code, _ := verify(base, token)
+		return code == http.StatusUnauthorized
 	}
+}
+
+// far is a verifier outside Katana's network: all it has is the public URL.
+type far struct {
+	v *agenttoken.Verifier
+	f *revbus.FeedFollower
+}
+
+func outside(t *testing.T) far {
+	t.Helper()
+	keys, err := agenttoken.NewRemoteKeys(t.Context(), lb+"/.well-known/jwks.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := agenttoken.NewVerifier(agenttoken.Config{Issuer: "http://localhost:8080", Keys: keys, CacheSize: 1 << 10})
+	f := revbus.FollowFeed(t.Context(), lb+"/v1/revocations", v, nil)
+	select {
+	case <-f.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the feed never caught up")
+	}
+	return far{v, f}
+}
+
+func (o far) refused(token string) func() bool {
+	return func() bool {
+		_, err := o.v.Verify(token, audience)
+		return errors.Is(err, agenttoken.ErrRevoked)
+	}
+}
+
+// revokeEverywhere revokes token and says how long after sending the request
+// each of checks first refused it.
+func revokeEverywhere(token string, checks map[string]func() bool, within time.Duration) (map[string]time.Duration, error) {
+	var mu sync.Mutex
+	took := map[string]time.Duration{}
+	var late error
+	var wg sync.WaitGroup
+	start := time.Now()
+	for who, refused := range checks {
+		wg.Go(func() {
+			for !refused() {
+				if time.Since(start) > within {
+					mu.Lock()
+					late = fmt.Errorf("%s still accepts a token %s after its revocation was sent", who, within)
+					mu.Unlock()
+					return
+				}
+				time.Sleep(200 * time.Microsecond)
+			}
+			mu.Lock()
+			took[who] = time.Since(start)
+			mu.Unlock()
+		})
+	}
+	err := revoke(token)
+	wg.Wait()
+	return took, errors.Join(err, late)
 }
 
 func percentile(d []time.Duration, p float64) time.Duration {
@@ -169,38 +223,42 @@ func TestReplicasAgree(t *testing.T) {
 	}
 	t.Logf("a token signed by any of %d replicas is good on all of them", len(all))
 
-	// From the answer to a revocation until everyone refuses the token.
-	var slowest, outside []time.Duration
-	for range 50 {
+	// From sending a revocation until everyone refuses the token.
+	far := outside(t)
+	where := map[string][]time.Duration{}
+	const rounds = 200
+	for range rounds {
 		tok, err := issue(lb, secret)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, s := range append(all, verifier) {
-			if code, err := verify(s, tok); code != 200 && code != 403 { // 403: a good token, but the tool's policy says no
-				t.Fatalf("%s answers %d (%v) to a good token", s, code, err)
+		checks := map[string]func() bool{"the verifier beside the tool, over NATS": refusedBy(verifier, tok), "a verifier outside, over the feed": far.refused(tok)}
+		for _, s := range all {
+			checks[s] = refusedBy(s, tok)
+		}
+		for who, refused := range checks {
+			if refused() {
+				t.Fatalf("%s refuses a good token", who)
 			}
 		}
-		if err := revoke(tok); err != nil {
+		took, err := revokeEverywhere(tok, checks, time.Second)
+		if err != nil {
 			t.Fatal(err)
 		}
-		took := make([]time.Duration, len(all)+1)
-		var wg sync.WaitGroup
-		for i, s := range append(all, verifier) {
-			wg.Go(func() {
-				d, err := refusedAt(s, tok, time.Second)
-				if err != nil {
-					t.Error(err)
-				}
-				took[i] = d
-			})
+		last := time.Duration(0)
+		for who, d := range took {
+			if strings.HasPrefix(who, "http://") {
+				last = max(last, d)
+				continue
+			}
+			where[who] = append(where[who], d)
 		}
-		wg.Wait()
-		slowest = append(slowest, slices.Max(took[:len(all)]))
-		outside = append(outside, took[len(all)])
+		where["the last of the replicas"] = append(where["the last of the replicas"], last)
 	}
-	t.Logf("50 revocations, from the answer until the last replica refuses: p50 %s, max %s", percentile(slowest, .5), percentile(slowest, 1))
-	t.Logf("until the verifier beside the tool refuses: p50 %s, max %s", percentile(outside, .5), percentile(outside, 1))
+	t.Logf("%d revocations, from sending the request until these refuse the token:", rounds)
+	for _, who := range slices.Sorted(maps.Keys(where)) {
+		t.Logf("  %-40s p50 %s, p99 %s, max %s", who, percentile(where[who], .5), percentile(where[who], .99), percentile(where[who], 1))
+	}
 
 	ip := fmt.Sprintf("10.%d.%d.%d", rand.IntN(256), rand.IntN(256), 1+rand.IntN(254))
 	ok := 0
@@ -217,7 +275,8 @@ func TestReplicasAgree(t *testing.T) {
 
 // TestNobodyNotices sends steady traffic through the balancer while
 // scripts/test-scale.sh kills a replica, brings it back, and does the same to
-// Redis. Every single request has to work.
+// Redis. Every single request has to work, and every revocation has to be in
+// force everywhere within a second.
 func TestNobodyNotices(t *testing.T) {
 	setup(t)
 	const (
@@ -233,6 +292,7 @@ func TestNobodyNotices(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), length)
 	defer cancel()
 
+	o := outside(t)
 	var failed atomic.Int64
 	fail := func(what string, code int, err error) {
 		if failed.Add(1) <= 10 {
@@ -278,25 +338,19 @@ func TestNobodyNotices(t *testing.T) {
 			if code, err := verify(lb, tok); code != 200 {
 				fail("verify a new token", code, err)
 			}
-			if err := revoke(tok); err != nil {
+			checks := map[string]func() bool{"a verifier outside": o.refused(tok)}
+			for _, s := range each() {
+				checks[s] = func() bool {
+					code, err := verify(s, tok)
+					return code == 401 || err != nil // err: the one that was killed
+				}
+			}
+			took, err := revokeEverywhere(tok, checks, time.Second)
+			if err != nil {
 				fail("revoke", 0, err)
 				continue
 			}
-			start := time.Now()
-			for _, s := range each() {
-				for {
-					code, err := verify(s, tok)
-					if code == 401 || err != nil { // err: the one that was killed
-						break
-					}
-					if time.Since(start) > 5*time.Second {
-						fail("still good 5 s after its revocation, on "+s, code, err)
-						break
-					}
-					time.Sleep(time.Millisecond)
-				}
-			}
-			lags = append(lags, time.Since(start))
+			lags = append(lags, slices.Max(slices.Collect(maps.Values(took))))
 			time.Sleep(200 * time.Millisecond)
 		}
 	})
@@ -315,7 +369,7 @@ func TestNobodyNotices(t *testing.T) {
 	all := slices.Concat(took...)
 	t.Logf("%d checks at %d/s, %d tokens issued, used and revoked: %d requests failed", len(all), perSec, tokens, failed.Load())
 	t.Logf("checks through the balancer: p50 %s, p99 %s, max %s", percentile(all, .5), percentile(all, .99), percentile(all, 1))
-	t.Logf("revocations, until every replica refuses: p50 %s, max %s (while Redis is gone, replicas read the database every second)", percentile(lags, .5), percentile(lags, 1))
+	t.Logf("revocations, from sending one until every replica and a verifier on the feed refuse: p50 %s, max %s", percentile(lags, .5), percentile(lags, 1))
 	if fewest >= replicas {
 		t.Errorf("all %d replicas were there all the time: nothing was tested", replicas)
 	}

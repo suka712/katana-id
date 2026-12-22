@@ -80,16 +80,17 @@ func run(env *config.Env) error {
 
 	metrics := obs.NewMetrics()
 	// Not ctx: the last requests still revoke tokens while the server drains.
-	h, stopRouter, err := newRouter(context.WithoutCancel(ctx), env, queries, pool, rdb, metrics)
+	h, agentAuth, err := newRouter(context.WithoutCancel(ctx), env, queries, pool, rdb, metrics)
 	if err != nil {
 		return err
 	}
-	defer stopRouter()
+	defer agentAuth.close()
 
 	srv := &http.Server{
 		Addr: ":" + env.Port, Handler: h,
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute,
 	}
+	srv.RegisterOnShutdown(agentAuth.feed.Close) // or its connections would hold the server up
 	failed := make(chan error, 2)
 	go func() { failed <- srv.ListenAndServe() }()
 	if env.MetricsAddr != "" {
@@ -143,22 +144,23 @@ func (redisLog) Printf(ctx context.Context, format string, v ...any) {
 }
 
 // newRouter builds the API. rdb is nil for a server that runs alone.
-func newRouter(ctx context.Context, env *config.Env, queries *gendb.Queries, pool *pgxpool.Pool, rdb *redis.Client, metrics *obs.Metrics) (_ http.Handler, stop func(), _ error) {
+func newRouter(ctx context.Context, env *config.Env, queries *gendb.Queries, pool *pgxpool.Pool, rdb *redis.Client, metrics *obs.Metrics) (http.Handler, agentAuth, error) {
 	lim := limits.New(rdb)
 	metrics.Limits(lim)
 	auth := auth.NewHandler(queries, resend.NewClient(env.ResendAPIKey), lim)
 	keys := apikeys.NewHandler(pool, auth.SessionEmail, lim)
 	agentAuth, err := newAgentAuth(ctx, env, pool, rdb, auth.SessionEmail, metrics)
 	if err != nil {
-		return nil, nil, err
+		return nil, agentAuth, err
 	}
 	r := chi.NewRouter()
 
 	r.Use(obs.HTTP{
 		Metrics: metrics,
 		Route:   func(r *http.Request) string { return chi.RouteContext(r.Context()).RoutePattern() },
-		Quiet:   map[string]bool{"/health": true, "/v1/verify": true, "/.well-known/jwks.json": true},
+		Quiet:   map[string]bool{"/health": true, "/v1/verify": true, "/.well-known/jwks.json": true, "/v1/revocations": true},
 		Public:  true,
+		Streams: map[string]bool{"/v1/revocations": true},
 	}.Wrap)
 	r.Use(cors.Handler(middleware.CorsOptions()))
 
@@ -180,7 +182,8 @@ func newRouter(ctx context.Context, env *config.Env, queries *gendb.Queries, poo
 	})
 	r.With(perIP("ip-token", 600)).Method(http.MethodPost, "/v1/token", agentAuth.Exchange(agenttoken.WithExchangeRecorder(metrics.Issued)))
 	r.With(perIP("ip-revoke", 600)).Post("/v1/revoke", agentAuth.RevokeToken)
-	return r, agentAuth.close, nil
+	r.With(perIP("ip-feed", 600)).Method(http.MethodGet, "/v1/revocations", agentAuth.feed)
+	return r, agentAuth, nil
 }
 
 func routes(r chi.Router, auth *auth.Handler, keys *apikeys.Handler, agentAuth *agents.Handler, env *config.Env, lim *limits.Limiter, perIP func(string, int) func(http.Handler) http.Handler) {
