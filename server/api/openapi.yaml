@@ -1,296 +1,487 @@
 openapi: 3.1.0
 info:
-  title: KatanaID Normalization API
-  version: 0.1.0-draft
-  description: Messy human text in, structured JSON out. Draft contract; see DESIGN.md.
+  title: KatanaID API
+  version: 0.2.0
+  summary: Short-lived, scoped tokens for AI agents acting for people.
+  description: |
+    A person grants an agent a set of scopes on named tools. For each task the
+    agent trades that grant for a signed token that lives five minutes. Every
+    tool the agent calls checks the token, and the person can take it back at
+    any time.
+
+    `AGENTS.md`, next to this file, walks through the whole flow with
+    examples, including checking tokens without calling this API at all: in Go
+    with the `agenttoken` package, or with `katana-verifier` beside the tool.
+
+    `TestSpecMatchesRouter` and `TestResponsesMatchSpec` in
+    `server/cmd/server` keep this file and the server the same.
+
+    The datetime normalization endpoints, an earlier product, are still served
+    but no longer developed. Their contract is `normalize/openapi.yaml`.
 servers:
-  - url: https://api.katanaid.com
-security:
-  - apiKey: []
+  - url: https://katana-api.7ybs29zvz0w6c.ap-southeast-1.cs.amazonlightsail.com
+    description: Production, one node. api.katanaid.com will point here.
+  - url: http://localhost:8080
+    description: Local
+tags:
+  - name: tokens
+    description: What agents and tools call
+  - name: grants
+    description: What the person an agent acts for controls (needs a session)
+  - name: session
+    description: Signing in with a code sent by email
+  - name: operations
 paths:
-  /v1/normalizers:
-    get:
-      operationId: listNormalizers
-      summary: List available normalizers
-      responses:
-        "200":
-          description: Normalizers
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [normalizers]
-                properties:
-                  normalizers:
-                    type: array
-                    items: { $ref: "#/components/schemas/Descriptor" }
-        default: { $ref: "#/components/responses/Problem" }
-  /v1/normalizers/{id}:
-    get:
-      operationId: getNormalizer
-      summary: Get one normalizer's descriptor
-      parameters: [{ $ref: "#/components/parameters/NormalizerId" }]
-      responses:
-        "200":
-          description: Descriptor
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Descriptor" }
-        default: { $ref: "#/components/responses/Problem" }
-  /v1/normalize/{id}:
+  /v1/token:
     post:
-      operationId: normalize
-      summary: Normalize one input
-      parameters: [{ $ref: "#/components/parameters/NormalizerId" }]
+      tags: [tokens]
+      operationId: exchangeToken
+      summary: Trade a grant for a five-minute token (RFC 8693)
+      description: |
+        The scopes and the audience must fit inside the grant. The grant
+        secret is the agent's only credential, so it travels in the body and
+        nowhere else. 600 requests a minute per IP.
+      security: []
       requestBody:
         required: true
         content:
-          application/json:
-            schema: { $ref: "#/components/schemas/NormalizeRequest" }
+          application/x-www-form-urlencoded:
+            schema: { $ref: "#/components/schemas/TokenRequest" }
             examples:
-              datetimeVi:
+              calendar:
                 value:
-                  input: "thứ 2 tuần sau lúc 3h chiều"
-                  context: { reference_time: "2026-12-16T17:00:00+07:00", timezone: "Asia/Ho_Chi_Minh", locales: [vi, en] }
-                  options: { prefer: future }
+                  grant_type: urn:ietf:params:oauth:grant-type:token-exchange
+                  subject_token: ktg_...
+                  subject_token_type: urn:katana:token-type:grant
+                  actor_token: scheduler-7
+                  actor_token_type: urn:katana:token-type:agent-id
+                  audience: calendar
+                  scope: events:create
+                  task_id: book-standup
       responses:
         "200":
-          description: Normalized. Check status; unparsed input is still a 200.
+          description: A token for this one task
+          headers: { Cache-Control: { $ref: "#/components/headers/NoStore" } }
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/NormalizeResponse" }
-        default: { $ref: "#/components/responses/Problem" }
-  /v1/normalize/{id}/batch:
+              schema: { $ref: "#/components/schemas/TokenResponse" }
+        "400":
+          description: >
+            `invalid_request`, `unsupported_grant_type`, `invalid_grant`
+            (unknown, expired or revoked, or for another agent),
+            `invalid_scope` or `invalid_target` (not covered by the grant)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthError" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500":
+          description: "`server_error`: try again"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthError" }
+  /v1/verify:
     post:
-      operationId: normalizeBatch
-      summary: Normalize up to 100 inputs sharing context and options
-      parameters: [{ $ref: "#/components/parameters/NormalizerId" }]
+      tags: [tokens]
+      operationId: verifyToken
+      summary: Check a token for use at one tool
+      description: |
+        Forward the tool call's own `Authorization` header. The check covers
+        signature, issuer, expiry, audience and revocation. It reads memory
+        only, never the database, and is not rate limited.
+
+        Any method works, so a proxy's auth check can point here. `active` is
+        true only on a 200.
+      security: [{ agentToken: [] }]
+      parameters:
+        - name: Katana-Audience
+          in: header
+          description: The tool that received the token. Or send `aud` in the query.
+          schema: { type: string }
+          example: calendar
+        - name: aud
+          in: query
+          description: Used when there is no Katana-Audience header
+          schema: { type: string }
+      responses:
+        "200":
+          description: The token is good for this audience
+          headers:
+            Cache-Control: { $ref: "#/components/headers/NoStore" }
+            Katana-User: { description: "The user's id, for a proxy to pass on", schema: { type: string } }
+            Katana-Agent: { description: The agent's id, schema: { type: string } }
+            Katana-Scope: { description: Space-separated scopes, schema: { type: string } }
+            Katana-Task: { description: The task's id, schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActiveToken" }
+        "400":
+          description: "`missing_audience`: the request named no tool"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InactiveToken" }
+        "401":
+          description: The token is not good here, and why
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InactiveToken" }
+  /v1/revoke:
+    post:
+      tags: [tokens]
+      operationId: revokeToken
+      summary: Revoke one token (RFC 7009)
+      description: |
+        Whoever holds a token may revoke it, such as an agent whose task is
+        done. The answer is 200 whether or not the token was valid, so it
+        tells a stranger nothing. 600 requests a minute per IP.
+      security: []
       requestBody:
         required: true
         content:
-          application/json:
+          application/x-www-form-urlencoded:
             schema:
               type: object
-              required: [items]
+              required: [token]
               properties:
-                items:
-                  type: array
-                  minItems: 1
-                  maxItems: 100
-                  items:
-                    type: object
-                    required: [input]
-                    properties:
-                      id: { type: string, description: Caller's id, echoed back }
-                      input: { $ref: "#/components/schemas/Input" }
-                context: { $ref: "#/components/schemas/Context" }
-                options: { type: object, additionalProperties: true }
+                token: { type: string }
       responses:
-        "200":
-          description: One result per item, in request order
+        "200": { description: "Revoked, or there was nothing to revoke. No body." }
+        "400":
+          description: "`invalid_request`: no token in the form"
           content:
             application/json:
-              schema:
-                type: object
-                required: [results]
-                properties:
-                  results:
-                    type: array
-                    items:
-                      allOf:
-                        - type: object
-                          properties: { id: { type: string } }
-                        - $ref: "#/components/schemas/NormalizeResponse"
-        default: { $ref: "#/components/responses/Problem" }
-  /v1/api-keys:
+              schema: { $ref: "#/components/schemas/OAuthError" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "503":
+          description: "`temporarily_unavailable`: not revoked, try again after Retry-After"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OAuthError" }
+  /.well-known/jwks.json:
     get:
-      operationId: listApiKeys
-      summary: List your active API keys, newest first
-      security: [{ session: [] }]
+      tags: [tokens]
+      operationId: getKeys
+      summary: The public keys that sign tokens (RFC 7517)
+      description: |
+        Cache it for up to five minutes. Keys rotate daily, and the next one
+        is published a day before it signs anything.
+      security: []
       responses:
         "200":
-          description: Keys, without their secret part
+          description: Ed25519 public keys
+          content:
+            application/jwk-set+json:
+              schema: { $ref: "#/components/schemas/Jwks" }
+  /v1/grants:
+    get:
+      tags: [grants]
+      operationId: listGrants
+      summary: Your active grants
+      responses:
+        "200":
+          description: Grants, without their secrets
           content:
             application/json:
               schema:
                 type: object
-                required: [keys]
+                required: [grants]
                 properties:
-                  keys:
+                  grants:
                     type: array
-                    items: { $ref: "#/components/schemas/ApiKey" }
+                    items: { $ref: "#/components/schemas/Grant" }
         default: { $ref: "#/components/responses/Problem" }
     post:
-      operationId: createApiKey
-      summary: Create an API key
-      description: The key is only returned here. Up to 5 active keys, and 10 creations a day.
-      security: [{ session: [] }]
+      tags: [grants]
+      operationId: createGrant
+      summary: Let an agent act for you
+      description: Up to 20 active grants. The secret is only returned here.
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [name]
-              properties:
-                name: { type: string, minLength: 1, maxLength: 50 }
+            schema: { $ref: "#/components/schemas/NewGrant" }
       responses:
         "201":
           description: Created
           content:
             application/json:
-              schema:
-                allOf:
-                  - $ref: "#/components/schemas/ApiKey"
-                  - type: object
-                    required: [key]
-                    properties:
-                      key: { type: string, description: The full key. Store it now. }
+              schema: { $ref: "#/components/schemas/CreatedGrant" }
         default: { $ref: "#/components/responses/Problem" }
-  /v1/api-keys/{id}:
+  /v1/grants/{id}:
     delete:
-      operationId: revokeApiKey
-      summary: Revoke an API key, effective on its next request
-      security: [{ session: [] }]
+      tags: [grants]
+      operationId: revokeGrant
+      summary: Revoke a grant
+      description: No new tokens, and the ones it already gave out stop working.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
         "204": { description: Revoked }
         default: { $ref: "#/components/responses/Problem" }
+  /v1/agent-tokens/revoke:
+    post:
+      tags: [grants]
+      operationId: revokeAgentTokens
+      summary: Revoke every agent token you have, or one agent's
+      description: |
+        A cutoff in whole seconds: tokens issued at or before now are refused,
+        later ones work. Grants stay, so agents can ask for new tokens.
+      requestBody:
+        description: Leave it out to revoke every agent's tokens
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agent_id]
+              properties:
+                agent_id: { $ref: "#/components/schemas/Name" }
+      responses:
+        "204": { description: Revoked }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/send-otp:
+    post:
+      tags: [session]
+      operationId: sendCode
+      summary: Email a six-digit sign-in code
+      description: One a minute per address, five a minute per IP. The code lasts five minutes.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties: { email: { type: string, format: email } }
+      responses:
+        "200": { $ref: "#/components/responses/Message" }
+        default: { $ref: "#/components/responses/SessionError" }
+  /auth/verify-otp:
+    post:
+      tags: [session]
+      operationId: signIn
+      summary: Trade the code for a session cookie
+      description: Creates the account the first time. Five tries per address in five minutes. The session lasts seven days.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, otp]
+              properties:
+                email: { type: string, format: email }
+                otp: { type: string, pattern: "^[0-9]{6}$" }
+      responses:
+        "200":
+          description: Signed in
+          headers:
+            Set-Cookie: { description: "`session`, HttpOnly and Secure", schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+        default: { $ref: "#/components/responses/SessionError" }
+  /auth/me:
+    get:
+      tags: [session]
+      operationId: whoAmI
+      summary: The signed-in user
+      responses:
+        "200":
+          description: You
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email, username]
+                properties:
+                  email: { type: string, format: email }
+                  username: { type: string }
+        default: { $ref: "#/components/responses/SessionError" }
+  /auth/logout:
+    post:
+      tags: [session]
+      operationId: signOut
+      summary: End the session
+      responses:
+        "200": { $ref: "#/components/responses/Message" }
+  /health:
+    get:
+      tags: [operations]
+      operationId: health
+      summary: Is the server up?
+      security: []
+      responses:
+        "200":
+          description: Up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, time]
+                properties:
+                  status: { type: string, const: ok }
+                  time: { type: string, format: date-time }
+security:
+  - session: []
 components:
   securitySchemes:
     session:
       type: apiKey
       in: cookie
       name: session
-      description: Set by signing in on the site. API keys can't manage API keys.
-    apiKey:
+      description: Set by signing in. An agent token can't make or revoke grants.
+    agentToken:
       type: http
       scheme: bearer
-      description: "API key, e.g. ktn_..."
-  parameters:
-    NormalizerId:
-      name: id
-      in: path
-      required: true
-      description: "Normalizer id, e.g. datetime. Custom ones later: custom/<slug>"
-      schema: { type: string, pattern: "^[a-z0-9_]+(/[a-z0-9_-]+)?$" }
+      bearerFormat: JWT
+      description: An agent token from /v1/token
+  headers:
+    NoStore:
+      description: Always no-store
+      schema: { type: string, const: no-store }
   responses:
+    RateLimited:
+      description: Too many requests from this address. Retry-After has the seconds to wait.
+      headers:
+        Retry-After: { schema: { type: integer } }
+        X-RateLimit-Limit: { schema: { type: integer } }
+        X-RateLimit-Remaining: { schema: { type: integer } }
+        X-RateLimit-Reset: { description: Unix time, schema: { type: integer } }
     Problem:
-      description: Error (RFC 9457)
+      description: Error (RFC 9457). Branch on `code`.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    SessionError:
+      description: Error
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties: { error: { type: string } }
+    Message:
+      description: Done
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Message" }
   schemas:
-    ApiKey:
-      type: object
-      required: [id, name, prefix, daily_limit, created_at, last_used_at]
-      properties:
-        id: { type: string, format: uuid }
-        name: { type: string }
-        prefix: { type: string, description: "Start of the key, to tell keys apart" }
-        daily_limit: { type: integer, description: "Inputs per day for this key. All of a user's keys also share 1,000 a day." }
-        created_at: { type: string, format: date-time }
-        last_used_at: { type: [string, "null"], format: date-time, description: Accurate to about a minute }
-    Input:
+    Name:
       type: string
-      minLength: 1
-      maxLength: 2000
-    Context:
+      pattern: "^[A-Za-z0-9_.:-]{1,64}$"
+    Message:
       type: object
-      description: Fields any normalizer may use
-      properties:
-        reference_time: { type: string, format: date-time, description: Defaults to now }
-        timezone: { type: string, description: IANA zone, defaults to UTC, example: Asia/Ho_Chi_Minh }
-        locales:
-          type: array
-          items: { type: string, enum: [vi, en] }
-          description: Language hints; auto-detect if omitted
-        country: { type: string, pattern: "^[A-Z]{2}$" }
-    NormalizeRequest:
+      required: [message]
+      properties: { message: { type: string } }
+    TokenRequest:
       type: object
-      required: [input]
+      required: [grant_type, subject_token, subject_token_type, actor_token, actor_token_type, audience, scope]
       properties:
-        input: { $ref: "#/components/schemas/Input" }
-        context: { $ref: "#/components/schemas/Context" }
-        options:
+        grant_type: { type: string, const: "urn:ietf:params:oauth:grant-type:token-exchange" }
+        subject_token: { type: string, description: The grant secret, pattern: "^ktg_" }
+        subject_token_type: { type: string, const: "urn:katana:token-type:grant" }
+        actor_token: { type: string, description: The agent's id. It must be the one the grant names. }
+        actor_token_type: { type: string, const: "urn:katana:token-type:agent-id" }
+        audience: { type: string, description: The one tool the token is for }
+        scope: { type: string, description: "Space-separated, at least one" }
+        task_id: { type: string, pattern: "^[A-Za-z0-9_.:-]{1,64}$", description: Made up if absent }
+        requested_token_type:
+          type: string
+          enum: ["urn:ietf:params:oauth:token-type:access_token", "urn:ietf:params:oauth:token-type:jwt"]
+    TokenResponse:
+      type: object
+      required: [access_token, issued_token_type, token_type, expires_in, scope, task_id]
+      properties:
+        access_token:
+          type: string
+          description: "A JWT signed with Ed25519 (RFC 9068): sub is the user, act.sub the agent, aud the tool"
+        issued_token_type: { type: string, const: "urn:ietf:params:oauth:token-type:access_token" }
+        token_type: { type: string, const: Bearer }
+        expires_in: { type: integer, description: Seconds, const: 300 }
+        scope: { type: string }
+        task_id: { type: string }
+    ActiveToken:
+      type: object
+      required: [active, sub, act, aud, scope, task_id, jti, iat, exp]
+      properties:
+        active: { type: boolean, const: true }
+        sub: { type: string, format: uuid, description: The user the agent acts for }
+        act:
           type: object
-          additionalProperties: true
-          description: Per-normalizer, validated against its options schema
-    NormalizeResponse:
+          required: [sub]
+          properties: { sub: { type: string, description: The agent } }
+        aud: { type: string }
+        scope: { type: string }
+        task_id: { type: string }
+        jti: { type: string, description: The token's id }
+        iat: { type: integer, description: Unix time }
+        exp: { type: integer, description: Unix time }
+    InactiveToken:
       type: object
-      required: [normalizer, version, status, confidence, meta]
+      required: [active, error]
       properties:
-        normalizer: { type: string }
-        version: { type: string }
-        status: { type: string, enum: [ok, partial, unparsed] }
-        result:
-          description: Per-normalizer, validated against its result schema. Null when unparsed.
-          oneOf:
-            - { $ref: "#/components/schemas/DatetimeResult" }
-            - { type: "null" }
-        confidence: { type: number, minimum: 0, maximum: 1 }
-        alternatives:
+        active: { type: boolean, const: false }
+        error:
+          type: string
+          enum: [missing_token, missing_audience, malformed, unknown_key, bad_signature, wrong_issuer, expired, not_yet_valid, wrong_audience, revoked]
+    OAuthError:
+      type: object
+      required: [error, error_description]
+      properties:
+        error: { type: string }
+        error_description: { type: string }
+    Jwks:
+      type: object
+      required: [keys]
+      properties:
+        keys:
           type: array
+          minItems: 1
           items:
             type: object
-            required: [result, confidence]
+            required: [kty, crv, x, kid, use, alg]
             properties:
-              result: {}
-              confidence: { type: number, minimum: 0, maximum: 1 }
-        spans:
-          type: array
-          description: Parts of the input that were used. Offsets count Unicode code points.
-          items:
-            type: object
-            required: [start, end, text]
-            properties:
-              start: { type: integer, minimum: 0 }
-              end: { type: integer, minimum: 0 }
-              text: { type: string }
-        warnings: { type: array, items: { type: string } }
-        meta:
-          type: object
-          required: [engine, cached, request_id]
-          properties:
-            engine: { type: string, enum: [rules, model] }
-            cached: { type: boolean }
-            latency_ms: { type: number }
-            request_id: { type: string }
-    DatetimeResult:
-      type: object
-      required: [type, timezone]
-      properties:
-        type: { type: string, enum: [instant, date, range, duration] }
-        start: { type: string, description: "RFC 3339 date-time, or YYYY-MM-DD for type date" }
-        end: { type: string, description: "Range only, exclusive" }
-        duration: { type: string, description: "Duration only, ISO 8601, e.g. PT2H" }
-        granularity: { type: string, enum: [second, minute, hour, day, week, month, year] }
-        timezone: { type: string }
-        language: { type: string, enum: [vi, en] }
-    DatetimeOptions:
+              kty: { const: OKP }
+              crv: { const: Ed25519 }
+              x: { type: string }
+              kid: { type: string, description: RFC 7638 thumbprint }
+              use: { const: sig }
+              alg: { const: EdDSA }
+    NewGrant:
       type: object
       additionalProperties: false
+      required: [agent_id, scopes, audiences]
       properties:
-        prefer: { type: string, enum: [future, past, nearest], default: future }
-        week_start: { type: string, enum: [monday, sunday], default: monday }
-        version: { type: string, description: Pin a normalizer version }
-    Descriptor:
-      type: object
-      required: [id, version, description, options_schema, result_schema]
-      properties:
-        id: { type: string }
-        version: { type: string }
-        description: { type: string }
-        options_schema: { type: object, description: JSON Schema }
-        result_schema: { type: object, description: JSON Schema }
-        examples:
+        agent_id: { $ref: "#/components/schemas/Name" }
+        scopes: { type: array, minItems: 1, maxItems: 20, items: { $ref: "#/components/schemas/Name" } }
+        audiences:
           type: array
-          items:
-            type: object
-            properties:
-              request: { $ref: "#/components/schemas/NormalizeRequest" }
-              response: { $ref: "#/components/schemas/NormalizeResponse" }
+          description: The tools the agent may ask tokens for
+          minItems: 1
+          maxItems: 10
+          items: { $ref: "#/components/schemas/Name" }
+        days: { type: integer, minimum: 1, maximum: 90, default: 30 }
+    Grant:
+      type: object
+      required: [id, agent_id, scopes, audiences, prefix, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        agent_id: { $ref: "#/components/schemas/Name" }
+        scopes: { type: array, items: { $ref: "#/components/schemas/Name" } }
+        audiences: { type: array, items: { $ref: "#/components/schemas/Name" } }
+        prefix: { type: string, description: "Start of the secret, to tell grants apart" }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    CreatedGrant:
+      allOf:
+        - $ref: "#/components/schemas/Grant"
+        - type: object
+          required: [secret]
+          properties:
+            secret: { type: string, pattern: "^ktg_", description: Store it now }
     Problem:
       type: object
       required: [type, title, status, code]
@@ -301,5 +492,5 @@ components:
         detail: { type: string }
         code:
           type: string
-          enum: [invalid_request, unknown_normalizer, input_too_long, unauthorized, rate_limited, key_limit_reached, not_found, internal]
+          enum: [invalid_request, unauthorized, grant_limit_reached, not_found, internal]
         request_id: { type: string }
