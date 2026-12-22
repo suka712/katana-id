@@ -1,6 +1,6 @@
 # Backend on AWS
 
-One Lightsail container (`katana-api`, Singapore) runs the image that GitLab CI builds from `main`. The database is on Neon. Lightsail provides HTTPS. Keep the scale at 1: rate limits are counted in memory.
+One Lightsail container (`katana-api`, Singapore) runs the image that GitLab CI builds from `main`. The database is on Neon. Lightsail provides HTTPS. Keep the scale at 1: this service has no Redis, so a second container would refuse the first one's tokens and count rate limits by itself. [`ops/README.md`](../ops/README.md#replicas) has what several replicas need.
 
 ## One-time setup
 

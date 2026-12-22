@@ -2,12 +2,14 @@ package agenttoken
 
 import (
 	"crypto/ed25519"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -77,6 +79,11 @@ type Keyring struct {
 	keep    time.Duration
 	jwks    []byte
 	now     func() time.Time
+
+	// Set by NewSharedKeyring: the keys follow from the time.
+	secret []byte
+	every  time.Duration
+	turns  time.Time // when the active key stops being the active one
 }
 
 type retiredKey struct {
@@ -106,15 +113,85 @@ func NewKeyringWith(active *Key, keep time.Duration) (*Keyring, error) {
 	return r, nil
 }
 
+// minSecret is how long a shared secret is at least, in bytes. It must be
+// random, like the output of "openssl rand -base64 32": a passphrase can be
+// guessed offline from the public keys.
+const minSecret = 32
+
+// NewSharedKeyring makes a keyring that is the same in every process with the
+// same secret: each period of length every has its own key, worked out from the
+// secret and the period's number. So several issuers sign and check each
+// other's tokens without talking to each other, and one that restarts goes on
+// with the keys it had. Keys turn by the clock; Rotate doesn't apply.
+//
+// Clocks may be a few minutes apart: one that is behind finds the new key
+// published as the next one, one that is ahead still has the old one.
+func NewSharedKeyring(secret []byte, every, keep time.Duration) (*Keyring, error) {
+	return newSharedKeyring(secret, every, keep, time.Now)
+}
+
+func newSharedKeyring(secret []byte, every, keep time.Duration, now func() time.Time) (*Keyring, error) {
+	if len(secret) < minSecret {
+		return nil, errors.New("agenttoken: a shared secret is at least " + strconv.Itoa(minSecret) + " bytes")
+	}
+	if every < time.Second || keep > every {
+		return nil, errors.New("agenttoken: shared keys sign for at least a second, and for no less than they are kept")
+	}
+	r := &Keyring{keep: keep, now: now, secret: slices.Clone(secret), every: every}
+	return r, r.turn()
+}
+
+// derive works out the key of one period.
+func (r *Keyring) derive(period int64) (*Key, error) {
+	seed, err := hkdf.Key(sha256.New, r.secret, nil, "katana agent token signing key "+strconv.FormatInt(period, 10), ed25519.SeedSize)
+	if err != nil {
+		return nil, err
+	}
+	return KeyFromSeed(seed)
+}
+
+// turn sets the keys the time calls for.
+func (r *Keyring) turn() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	period := r.now().UnixNano() / int64(r.every)
+	var keys [3]*Key
+	for i := range keys {
+		var err error
+		if keys[i], err = r.derive(period - 1 + int64(i)); err != nil {
+			return err
+		}
+	}
+	began := time.Unix(0, period*int64(r.every))
+	r.active, r.next, r.turns = keys[1], keys[2], began.Add(r.every)
+	r.retired = []retiredKey{{keys[0], began.Add(r.keep)}}
+	r.publish()
+	return nil
+}
+
+// rlock takes the read lock, with the keys up to date.
+func (r *Keyring) rlock() {
+	r.mu.RLock()
+	if r.secret == nil || r.now().Before(r.turns) {
+		return
+	}
+	r.mu.RUnlock()
+	r.turn() // can't fail: the same call worked in newSharedKeyring
+	r.mu.RLock()
+}
+
 // Active is the key that signs new tokens.
 func (r *Keyring) Active() *Key {
-	r.mu.RLock()
+	r.rlock()
 	defer r.mu.RUnlock()
 	return r.active
 }
 
 // Rotate retires the active key and starts signing with the next one.
 func (r *Keyring) Rotate() error {
+	if r.secret != nil {
+		return errors.New("agenttoken: shared keys turn by the clock")
+	}
 	fresh, err := NewKey()
 	if err != nil {
 		return err
@@ -147,7 +224,7 @@ func (r *Keyring) RotateEvery(every time.Duration, stop <-chan struct{}, onErr f
 
 // PublicKey finds a published key.
 func (r *Keyring) PublicKey(kid string) (ed25519.PublicKey, bool) {
-	r.mu.RLock()
+	r.rlock()
 	defer r.mu.RUnlock()
 	if r.active.ID == kid {
 		return r.active.Public, true
@@ -166,7 +243,7 @@ func (r *Keyring) PublicKey(kid string) (ed25519.PublicKey, bool) {
 
 // JWKS is the published key set as JSON (RFC 7517).
 func (r *Keyring) JWKS() []byte {
-	r.mu.RLock()
+	r.rlock()
 	defer r.mu.RUnlock()
 	return r.jwks
 }

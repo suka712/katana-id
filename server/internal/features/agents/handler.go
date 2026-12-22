@@ -42,12 +42,14 @@ type Handler struct {
 	sessionEmail func(*http.Request) (string, bool)
 	issuer       *agenttoken.Issuer
 	verifier     *agenttoken.Verifier
-	bus          Bus
+	// Buses take each revocation to the other verifiers.
+	Buses []Bus
 	// Revoked, if set, hears of each revocation made here. It must not block.
 	Revoked func(agenttoken.Revocation)
 }
 
-// Bus carries revocations to every verifier: a revbus.Publisher.
+// Bus carries revocations to other verifiers: a revbus.Publisher, or a
+// revbus.Redis for the server's other replicas.
 type Bus interface {
 	// Publish sends one and waits until the bus has stored it.
 	Publish(context.Context, agenttoken.Revocation) error
@@ -56,10 +58,9 @@ type Bus interface {
 }
 
 // NewHandler serves grants and tokens. The verifier is the server's own, used
-// by the HTTP verify endpoint; revocations take effect in it at once, and the
-// bus takes them to every other verifier.
-func NewHandler(pool *pgxpool.Pool, sessionEmail func(*http.Request) (string, bool), issuer *agenttoken.Issuer, verifier *agenttoken.Verifier, bus Bus) *Handler {
-	return &Handler{pool: pool, queries: gendb.New(pool), sessionEmail: sessionEmail, issuer: issuer, verifier: verifier, bus: bus}
+// by the HTTP verify endpoint; revocations made here take effect in it at once.
+func NewHandler(pool *pgxpool.Pool, sessionEmail func(*http.Request) (string, bool), issuer *agenttoken.Issuer, verifier *agenttoken.Verifier) *Handler {
+	return &Handler{pool: pool, queries: gendb.New(pool), sessionEmail: sessionEmail, issuer: issuer, verifier: verifier}
 }
 
 // GrantRoutes needs a signed-in session: an agent token can't make grants.
@@ -206,15 +207,9 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request, email string) *
 	if err != nil {
 		return missing
 	}
-	rev := agenttoken.Revocation{Kind: agenttoken.RevokeGrant, Grant: id.String(), At: time.Now().Unix()}
-	err = pgx.BeginFunc(r.Context(), h.pool, func(tx pgx.Tx) error {
-		q := h.queries.WithTx(tx)
+	err = h.revokeNow(r.Context(), func(q *gendb.Queries) (pgtype.UUID, agenttoken.Revocation, error) {
 		user, err := q.RevokeGrant(r.Context(), gendb.RevokeGrantParams{ID: pgtype.UUID{Bytes: id, Valid: true}, Email: email})
-		if err != nil {
-			return err
-		}
-		rev, _, err = record(r.Context(), q, user, rev)
-		return err
+		return user, agenttoken.Revocation{Kind: agenttoken.RevokeGrant, Grant: id.String(), At: time.Now().Unix()}, err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return missing
@@ -222,7 +217,6 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request, email string) *
 	if err != nil {
 		return internal(r.Context(), err)
 	}
-	h.push(rev)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

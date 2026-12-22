@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gitlab.com/nauri/katana-id/server/internal/httputil"
+	"gitlab.com/nauri/katana-id/server/internal/limits"
 )
 
 const (
@@ -47,6 +48,8 @@ type Config struct {
 	LookupKey func(ctx context.Context, key string) (Key, error)
 	// TrustedProxies is how many proxies in front of the server append to X-Forwarded-For.
 	TrustedProxies int
+	// Limits counts inputs. nil: in memory, for this handler alone.
+	Limits *limits.Limiter
 }
 
 type Handler struct {
@@ -54,7 +57,8 @@ type Handler struct {
 	descriptors  []Descriptor
 	sessionEmail func(*http.Request) (string, bool)
 	lookupKey    func(context.Context, string) (Key, error)
-	limits       *limits
+	limits       *limits.Limiter
+	proxies      int
 	now          func() time.Time
 }
 
@@ -68,8 +72,12 @@ func NewHandler(cfg Config) *Handler {
 		descriptors:  []Descriptor{},
 		sessionEmail: cfg.SessionEmail,
 		lookupKey:    cfg.LookupKey,
-		limits:       newLimits(cfg.TrustedProxies),
+		limits:       cfg.Limits,
+		proxies:      cfg.TrustedProxies,
 		now:          time.Now,
+	}
+	if h.limits == nil {
+		h.limits = limits.New(nil)
 	}
 	for _, n := range cfg.Normalizers {
 		d := n.Descriptor()
@@ -169,7 +177,7 @@ func (h *Handler) single(w http.ResponseWriter, r *http.Request, requestID strin
 		return nil, p
 	}
 	// Counted after validation, so malformed requests don't use up free tries.
-	if h.limits.exceeded(w, r, who, 1) {
+	if h.exceeded(w, r, who, 1) {
 		return nil, limited(who)
 	}
 	return run(r.Context(), n, Request{Input: *body.Input, Context: c, Options: body.Options}, requestID)
@@ -207,7 +215,7 @@ func (h *Handler) batch(w http.ResponseWriter, r *http.Request, requestID string
 	if p != nil {
 		return nil, p
 	}
-	if h.limits.exceeded(w, r, who, len(body.Items)) {
+	if h.exceeded(w, r, who, len(body.Items)) {
 		return nil, limited(who)
 	}
 	results := make([]*response, len(body.Items))

@@ -15,6 +15,8 @@ const (
 	IssuerURL      = "ISSUER_URL"
 	NatsURL        = "NATS_URL"
 	MetricsAddr    = "METRICS_ADDR"
+	RedisURL       = "REDIS_URL"
+	SigningSecret  = "SIGNING_SECRET"
 )
 
 type Env struct {
@@ -26,13 +28,21 @@ type Env struct {
 	TrustedProxies int
 	// IssuerURL is optional: the iss claim in agent tokens. Default https://api.katanaid.com.
 	IssuerURL string
-	// NatsURL is optional: the NATS cluster that carries revocations between
-	// Katana nodes and verifiers. Empty: a NATS server inside this process,
-	// enough for one node.
+	// NatsURL is optional: the NATS cluster that carries revocations to
+	// verifiers beside the tools, and between nodes without Redis. Empty: a
+	// NATS server inside this process, enough for one node.
 	NatsURL string
 	// MetricsAddr is optional: where to serve Prometheus metrics, such as
 	// ":9464". Empty: nowhere. Keep it unreachable from outside.
 	MetricsAddr string
+	// RedisURL is optional: what several replicas of the server share, rate
+	// limits and revocations. Empty: this one runs alone.
+	RedisURL string
+	// SigningSecret is what replicas work out the token signing keys from, so
+	// that they have the same ones, and keep them over a restart: at least 32
+	// random characters. Needed with RedisURL. Empty: random keys, gone when
+	// the process stops.
+	SigningSecret string
 }
 
 func LoadEnv() *Env {
@@ -63,6 +73,10 @@ func LoadEnv() *Env {
 		issuer = "https://api.katanaid.com"
 	}
 
+	if os.Getenv(RedisURL) != "" && os.Getenv(SigningSecret) == "" {
+		fatal(RedisURL + " needs " + SigningSecret + ": without it, replicas refuse each other's tokens")
+	}
+
 	return &Env{
 		DatabaseURL:    os.Getenv(DatabaseURL),
 		Port:           os.Getenv(Port),
@@ -72,6 +86,8 @@ func LoadEnv() *Env {
 		IssuerURL:      issuer,
 		NatsURL:        os.Getenv(NatsURL),
 		MetricsAddr:    os.Getenv(MetricsAddr),
+		RedisURL:       os.Getenv(RedisURL),
+		SigningSecret:  os.Getenv(SigningSecret),
 	}
 }
 

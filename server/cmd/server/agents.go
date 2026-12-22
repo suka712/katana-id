@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -9,12 +10,21 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
+	"github.com/redis/go-redis/v9"
 
 	"gitlab.com/nauri/katana-id/server/agenttoken"
+	"gitlab.com/nauri/katana-id/server/internal/config"
 	"gitlab.com/nauri/katana-id/server/internal/features/agents"
 	"gitlab.com/nauri/katana-id/server/internal/natsembed"
 	"gitlab.com/nauri/katana-id/server/internal/obs"
 	"gitlab.com/nauri/katana-id/server/revbus"
+)
+
+const (
+	keyLife = 24 * time.Hour
+	// A retired key stays published for the token life, the leeway and the
+	// five minutes verifiers may cache the JWKS, with room to spare.
+	keyKeep = 15 * time.Minute
 )
 
 type agentAuth struct {
@@ -23,72 +33,125 @@ type agentAuth struct {
 	close func()
 }
 
-// newAgentAuth sets up the issuer, the server's own verifier and the
-// revocation bus. Keys live in memory and rotate daily: a restart makes new
-// ones, and tokens signed before it stop verifying (they'd be gone within
-// five minutes anyway).
+// newAgentAuth sets up the issuer, the server's own verifier and the buses
+// that carry revocations.
 //
-// With natsURL empty the bus is a NATS server inside this process, which
-// costs nothing extra and is enough for one node. Either way the server's own
-// verifier follows the bus, so it also hears revocations made on other nodes.
-func newAgentAuth(ctx context.Context, pool *pgxpool.Pool, sessionEmail func(*http.Request) (string, bool), issuerURL, natsURL string, metrics *obs.Metrics) (agentAuth, error) {
-	// A retired key stays published for the token life, the leeway and the
-	// five minutes verifiers may cache the JWKS, with room to spare.
-	keys, err := agenttoken.NewKeyring(15 * time.Minute)
+// With Redis, this is one of several replicas: they have the same signing
+// keys, worked out from the shared secret, and hear of each other's
+// revocations through Redis. NATS then only serves verifiers beside the tools,
+// if there are any. Without Redis, the server's verifier follows NATS, by
+// default one inside this process.
+func newAgentAuth(ctx context.Context, env *config.Env, pool *pgxpool.Pool, rdb *redis.Client, sessionEmail func(*http.Request) (string, bool), metrics *obs.Metrics) (_ agentAuth, err error) {
+	keys, err := newKeyring(env.SigningSecret)
 	if err != nil {
 		return agentAuth{}, err
 	}
-	go keys.RotateEvery(24*time.Hour, nil, func(err error) { slog.Error("rotate agent token keys", "err", err) })
-
-	verifier := agenttoken.NewVerifier(agenttoken.Config{Issuer: issuerURL, Keys: keys})
+	verifier := agenttoken.NewVerifier(agenttoken.Config{Issuer: env.IssuerURL, Keys: keys})
 	go verifier.SweepEvery(time.Minute, nil)
-
-	var nc *nats.Conn
-	var embedded *natsembed.Server
-	if natsURL == "" {
-		if embedded, err = natsembed.Start(natsembed.Options{}); err != nil {
-			return agentAuth{}, err
-		}
-		nc, err = embedded.Connect(nats.Name("katana-server"))
-	} else {
-		nc, err = nats.Connect(natsURL, nats.Name("katana-server"), nats.MaxReconnects(-1), nats.RetryOnFailedConnect(true))
-	}
-	if err != nil {
-		return agentAuth{}, fmt.Errorf("revocation bus: %w", err)
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	shutdown := func() {
-		cancel()
-		nc.Close()
-		if embedded != nil {
-			embedded.Close()
-		}
-	}
-	pub, err := revbus.NewPublisher(ctx, nc, revbus.StreamOptions{})
-	if err != nil {
-		shutdown()
-		return agentAuth{}, fmt.Errorf("revocation bus: %w", err)
-	}
-	follower, err := revbus.Follow(ctx, nc, verifier, metrics.Applied)
-	if err != nil {
-		shutdown()
-		return agentAuth{}, fmt.Errorf("revocation bus: %w", err)
-	}
-	metrics.BusDown(follower.Down)
-
-	issuer := &agenttoken.Issuer{Name: issuerURL, Keys: keys}
-	h := agents.NewHandler(pool, sessionEmail, issuer, verifier, pub)
+	h := agents.NewHandler(pool, sessionEmail, &agenttoken.Issuer{Name: env.IssuerURL, Keys: keys}, verifier)
 	h.Revoked = metrics.Revoked
-	n, err := h.Resync(ctx, revbus.Retention)
-	if err != nil {
-		shutdown()
-		return agentAuth{}, fmt.Errorf("resync revocations: %w", err)
+
+	ctx, cancel := context.WithCancel(ctx)
+	closers := []func(){cancel}
+	shutdown := func() { // last opened, first closed
+		for i := len(closers) - 1; i >= 0; i-- {
+			closers[i]()
+		}
 	}
-	slog.Info("revocation bus up", "in_process", natsURL == "", "published_again", n)
-	return agentAuth{Handler: h, keys: keys, close: func() {
-		done, stop := context.WithTimeout(context.Background(), 3*time.Second)
-		defer stop()
-		pub.Close(done)
-		shutdown()
-	}}, nil
+	defer func() {
+		if err != nil {
+			shutdown()
+		}
+	}()
+
+	if rdb != nil {
+		replicas := revbus.NewRedis(rdb)
+		closers = append(closers, flush(replicas.Close))
+		h.Buses = append(h.Buses, replicas)
+		follower, err := revbus.FollowRedis(ctx, rdb, h.Recent, verifier, metrics.Applied)
+		if err != nil {
+			return agentAuth{}, fmt.Errorf("read recent revocations: %w", err)
+		}
+		metrics.BusDown(follower.Down)
+		select {
+		case <-follower.Ready():
+		case <-time.After(30 * time.Second):
+			return agentAuth{}, errors.New("revocations: not caught up after 30s")
+		}
+	}
+	if rdb == nil || env.NatsURL != "" {
+		nc, closeNATS, err := connectNATS(env.NatsURL)
+		if err != nil {
+			return agentAuth{}, fmt.Errorf("revocation bus: %w", err)
+		}
+		closers = append(closers, closeNATS)
+		pub, err := revbus.NewPublisher(ctx, nc, revbus.StreamOptions{})
+		if err != nil {
+			return agentAuth{}, fmt.Errorf("revocation bus: %w", err)
+		}
+		closers = append(closers, flush(pub.Close))
+		h.Buses = append(h.Buses, pub)
+		if rdb == nil {
+			follower, err := revbus.Follow(ctx, nc, verifier, metrics.Applied)
+			if err != nil {
+				return agentAuth{}, fmt.Errorf("revocation bus: %w", err)
+			}
+			metrics.BusDown(follower.Down)
+		}
+	}
+	// This server may have stopped with revocations still waiting to go out.
+	for _, bus := range h.Buses {
+		n, err := h.Resync(ctx, bus, revbus.Retention)
+		if err != nil {
+			return agentAuth{}, fmt.Errorf("resync revocations: %w", err)
+		}
+		slog.Info("revocation bus up", "bus", fmt.Sprintf("%T", bus), "published_again", n)
+	}
+	return agentAuth{Handler: h, keys: keys, close: shutdown}, nil
+}
+
+// newKeyring works the signing keys out from secret, or makes random ones if
+// there is none: then a restart makes new ones, and tokens signed before it
+// stop verifying.
+func newKeyring(secret string) (*agenttoken.Keyring, error) {
+	if secret != "" {
+		return agenttoken.NewSharedKeyring([]byte(secret), keyLife, keyKeep)
+	}
+	keys, err := agenttoken.NewKeyring(keyKeep)
+	if err != nil {
+		return nil, err
+	}
+	go keys.RotateEvery(keyLife, nil, func(err error) { slog.Error("rotate agent token keys", "err", err) })
+	return keys, nil
+}
+
+// connectNATS connects to the cluster at url, or starts a server in this
+// process if there is none.
+func connectNATS(url string) (_ *nats.Conn, stop func(), _ error) {
+	if url != "" {
+		nc, err := nats.Connect(url, nats.Name("katana-server"), nats.MaxReconnects(-1), nats.RetryOnFailedConnect(true))
+		if err != nil {
+			return nil, nil, err
+		}
+		return nc, nc.Close, nil
+	}
+	ns, err := natsembed.Start(natsembed.Options{})
+	if err != nil {
+		return nil, nil, err
+	}
+	nc, err := ns.Connect(nats.Name("katana-server"))
+	if err != nil {
+		ns.Close()
+		return nil, nil, err
+	}
+	return nc, func() { nc.Close(); ns.Close() }, nil
+}
+
+// flush gives a bus a few seconds to send what is still queued.
+func flush(closeBus func(context.Context)) func() {
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		closeBus(ctx)
+	}
 }

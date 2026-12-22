@@ -18,7 +18,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/httprate"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -27,14 +26,14 @@ import (
 	gendb "gitlab.com/nauri/katana-id/server/internal/db/generated"
 	"gitlab.com/nauri/katana-id/server/internal/features/normalize"
 	"gitlab.com/nauri/katana-id/server/internal/httputil"
+	"gitlab.com/nauri/katana-id/server/internal/limits"
 )
 
 const (
-	keyPrefix     = "ktn_"
-	shownChars    = 12 // how much of a key is kept readable, to tell keys apart
-	maxActive     = 5
-	createsPerDay = 10
-	maxNameRunes  = 50
+	keyPrefix    = "ktn_"
+	shownChars   = 12 // how much of a key is kept readable, to tell keys apart
+	maxActive    = 5
+	maxNameRunes = 50
 )
 
 var errTooMany = errors.New("too many active keys")
@@ -43,16 +42,18 @@ type Handler struct {
 	pool         *pgxpool.Pool
 	queries      *gendb.Queries
 	sessionEmail func(*http.Request) (string, bool)
-	// creates keeps someone from filling the table by replacing their key over and over.
-	creates *httprate.RateLimiter
+	limits       *limits.Limiter
 }
 
-func NewHandler(pool *pgxpool.Pool, sessionEmail func(*http.Request) (string, bool)) *Handler {
+// createsPerDay keeps someone from filling the table by replacing their key over and over.
+var createsPerDay = limits.Limit{Name: "key-creates", Max: 10, Window: 24 * time.Hour}
+
+func NewHandler(pool *pgxpool.Pool, sessionEmail func(*http.Request) (string, bool), lim *limits.Limiter) *Handler {
 	return &Handler{
 		pool:         pool,
 		queries:      gendb.New(pool),
 		sessionEmail: sessionEmail,
-		creates:      httprate.NewRateLimiter(createsPerDay, 24*time.Hour),
+		limits:       lim,
 	}
 }
 
@@ -108,7 +109,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, email string) *
 	if name == "" || utf8.RuneCountInString(name) > maxNameRunes || strings.ContainsFunc(name, unicode.IsControl) {
 		return invalid(fmt.Sprintf("name must be 1 to %d printable characters.", maxNameRunes))
 	}
-	if h.creates.OnLimit(w, r, email) {
+	if h.limits.Exceeded(w, r, 1, createsPerDay.For(email)) {
 		return httputil.NewProblem(http.StatusTooManyRequests, "rate_limited", "Too many keys created today.")
 	}
 

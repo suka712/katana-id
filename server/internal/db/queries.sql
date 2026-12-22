@@ -93,6 +93,6 @@ ON CONFLICT (target) WHERE kind = 'token' DO NOTHING
 RETURNING id;
 
 -- name: RecentRevocations :many
-SELECT id, user_id, kind, target, cutoff FROM agent_revocations
+SELECT id, user_id, kind, target, cutoff, created_at FROM agent_revocations
 WHERE created_at > $1
 ORDER BY created_at;

@@ -436,34 +436,27 @@ func (q *Queries) LockUserByEmail(ctx context.Context, email string) (pgtype.UUI
 }
 
 const recentRevocations = `-- name: RecentRevocations :many
-SELECT id, user_id, kind, target, cutoff FROM agent_revocations
+SELECT id, user_id, kind, target, cutoff, created_at FROM agent_revocations
 WHERE created_at > $1
 ORDER BY created_at
 `
 
-type RecentRevocationsRow struct {
-	ID     pgtype.UUID
-	UserID pgtype.UUID
-	Kind   string
-	Target string
-	Cutoff pgtype.Timestamptz
-}
-
-func (q *Queries) RecentRevocations(ctx context.Context, createdAt pgtype.Timestamptz) ([]RecentRevocationsRow, error) {
+func (q *Queries) RecentRevocations(ctx context.Context, createdAt pgtype.Timestamptz) ([]AgentRevocation, error) {
 	rows, err := q.db.Query(ctx, recentRevocations, createdAt)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []RecentRevocationsRow
+	var items []AgentRevocation
 	for rows.Next() {
-		var i RecentRevocationsRow
+		var i AgentRevocation
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
 			&i.Kind,
 			&i.Target,
 			&i.Cutoff,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

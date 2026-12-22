@@ -82,7 +82,8 @@ All of it on one machine, with dashboards and traces ([`ops/`](ops/README.md)):
 
 ```bash
 docker compose up --build -d
-scripts/try.sh   # a grant, a token, checks, a revocation, and the trace of one check
+scripts/try.sh         # a grant, a token, checks, a revocation, and the trace of one check
+scripts/test-scale.sh  # kills one of three replicas, then Redis, under load: no request may fail
 ```
 
 Or call by call, with a signed-in session:
@@ -110,9 +111,9 @@ curl localhost:8080/v1/revoke -d token=$TOKEN
 
 [`server/api/AGENTS.md`](server/api/AGENTS.md) is the full guide.
 
-> **Status:** early, built in the open. The API runs on AWS as one node;
-> `api.katanaid.com` doesn't point at it yet. There is no console: grants are
-> made over the API. The datetime normalization API this repository started with
+> **Status:** early, built in the open. The API can run as several replicas; on
+> AWS it is one node so far, and `api.katanaid.com` doesn't point at it yet.
+> There is no console: grants are made over the API. The datetime normalization API this repository started with
 > is still served, no longer developed, and documented in
 > [`server/api/normalize`](server/api/normalize).
 
@@ -129,15 +130,15 @@ curl localhost:8080/v1/revoke -d token=$TOKEN
 | `server/cmd/katana-audit` | Moves audit events into ClickHouse |
 | `server/cmd/katana-bench` | Load generators for the benchmarks |
 | `bench/` | How everything was measured, and every result |
-| `ops/` | Logs, metrics, traces: dashboard and alerts |
+| `ops/` | Replicas and the load balancer; logs, metrics, traces, alerts |
 | `infra/` | Running the API on AWS |
 | `client/` | The site: React, TypeScript, Vite, Tailwind CSS |
 
 ## Development
 
-You need Go 1.27+, Node.js 24+ and PostgreSQL. NATS and ClickHouse are optional:
-the API runs a NATS server inside itself unless `NATS_URL` is set, and only the
-audit log uses ClickHouse.
+You need Go 1.27+, Node.js 24+ and PostgreSQL. The rest is optional: Redis is for
+running several replicas, the API runs a NATS server inside itself unless
+`NATS_URL` is set, and only the audit log uses ClickHouse.
 
 ```bash
 # API, on http://localhost:8080

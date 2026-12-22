@@ -20,6 +20,7 @@ import (
 	gendb "gitlab.com/nauri/katana-id/server/internal/db/generated"
 	"gitlab.com/nauri/katana-id/server/internal/features/normalize"
 	"gitlab.com/nauri/katana-id/server/internal/features/normalize/datetime"
+	"gitlab.com/nauri/katana-id/server/internal/limits"
 )
 
 type app struct {
@@ -47,7 +48,7 @@ func newApp(t *testing.T) *app {
 		email := r.Header.Get("X-Test-Email")
 		return email, email != ""
 	}
-	h := NewHandler(pool, session)
+	h := NewHandler(pool, session, limits.New(nil))
 	r := chi.NewRouter()
 	r.Route("/v1", func(r chi.Router) {
 		r.Route("/api-keys", h.Routes)

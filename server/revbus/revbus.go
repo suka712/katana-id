@@ -1,11 +1,13 @@
 // Package revbus carries agent token revocations from Katana to every
-// verifier, over NATS JetStream.
+// verifier: over NATS JetStream to those beside the tools (Publisher, Follow),
+// and over Redis between replicas of the server (Redis, FollowRedis).
 //
-// Every revocation goes into one stream, which keeps it only as long as a
-// token it could refuse may still be alive (Retention). A verifier that
-// starts, or loses its connection and comes back, reads the stream from the
-// start, so it catches up on every revocation that still matters, then
-// applies each new one as it arrives. Katana keeps the durable record in its
+// Either way, every revocation goes into one stream, which keeps it only as
+// long as a token it could refuse may still be alive (Retention). A verifier
+// that starts, or loses its connection and comes back, reads the stream from
+// the start, so it catches up on every revocation that still matters, then
+// applies each new one as it arrives. Checks never wait for the bus: each
+// verifier has its own copy in memory. Katana keeps the durable record in its
 // database and publishes from it again after a restart; revocation ids make
 // those repeats harmless.
 package revbus
@@ -42,11 +44,8 @@ type StreamOptions struct {
 
 // Publisher puts revocations on the bus.
 type Publisher struct {
-	js    jetstream.JetStream
-	queue chan agenttoken.Revocation
-	stop  chan struct{}
-	done  chan struct{}
-	once  sync.Once
+	*sender
+	js jetstream.JetStream
 }
 
 // NewPublisher creates or updates the stream and returns a publisher for it.
@@ -71,8 +70,8 @@ func NewPublisher(ctx context.Context, nc *nats.Conn, o StreamOptions) (*Publish
 	if _, err := js.CreateOrUpdateStream(ctx, cfg); err != nil {
 		return nil, err
 	}
-	p := &Publisher{js: js, queue: make(chan agenttoken.Revocation, 10000), stop: make(chan struct{}), done: make(chan struct{})}
-	go p.run()
+	p := &Publisher{js: js}
+	p.sender = newSender(p.Publish)
 	return p, nil
 }
 
@@ -88,71 +87,6 @@ func (p *Publisher) Publish(ctx context.Context, r agenttoken.Revocation) error 
 	}
 	_, err = p.js.Publish(ctx, Subject, data, jetstream.WithMsgID(r.ID))
 	return err
-}
-
-// Send publishes r in the background, retrying until the stream has it, in
-// the order sent. It never blocks: it reports false if the queue is full,
-// which only a long outage of the bus can cause.
-func (p *Publisher) Send(r agenttoken.Revocation) bool {
-	select {
-	case p.queue <- r:
-		return true
-	default:
-		slog.Error("revbus: queue full, revocation not sent; it goes out again on the next restart", "id", r.ID)
-		return false
-	}
-}
-
-// Close stops the background sender, giving queued revocations up to the
-// context's deadline to go out.
-func (p *Publisher) Close(ctx context.Context) {
-	p.once.Do(func() { close(p.stop) })
-	select {
-	case <-p.done:
-	case <-ctx.Done():
-	}
-}
-
-func (p *Publisher) run() {
-	defer close(p.done)
-	for {
-		select {
-		case r := <-p.queue:
-			p.deliver(r)
-		case <-p.stop:
-			for {
-				select {
-				case r := <-p.queue:
-					p.deliver(r)
-				default:
-					return
-				}
-			}
-		}
-	}
-}
-
-func (p *Publisher) deliver(r agenttoken.Revocation) {
-	wait := 50 * time.Millisecond
-	for attempt := 1; ; attempt++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err := p.Publish(ctx, r)
-		cancel()
-		if err == nil {
-			return
-		}
-		if attempt == 1 || attempt%20 == 0 {
-			slog.Warn("revbus: publish failed, retrying", "id", r.ID, "attempt", attempt, "err", err)
-		}
-		select {
-		case <-time.After(wait):
-		case <-p.stop:
-			if attempt >= 3 {
-				return // shutting down: the database still has it
-			}
-		}
-		wait = min(wait*2, 5*time.Second)
-	}
 }
 
 // Follower applies the bus's revocations to a verifier.
