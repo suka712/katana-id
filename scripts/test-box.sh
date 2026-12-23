@@ -88,7 +88,7 @@ PY
 cat > "$TMP/bin/aws" <<'SH'
 #!/bin/sh
 case "$*" in
-  "lightsail get-instance-access-details --instance-name katana "*) cat /test/access.json ;;
+  "lightsail get-instance-access-details --instance-name katana-box "*) cat /test/access.json ;;
   "ssm get-parameter --name /katana/DB_URL "*) echo 'postgres://postgres:pw@db.test:5432/postgres?sslmode=disable' ;;
   "ssm get-parameter --name /katana/RESEND_API_KEY "*) echo none ;;
   *) echo "unexpected: aws $*" >&2; exit 1 ;;

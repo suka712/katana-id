@@ -17,6 +17,13 @@ run "costs_five_dollars" {
   }
 }
 
+run "names_dont_clash" {
+  assert {
+    condition     = aws_lightsail_instance.box.name != aws_lightsail_static_ip.box.name
+    error_message = "Lightsail refuses a server with the name of an address."
+  }
+}
+
 run "only_ssh_and_the_web_get_in" {
   assert {
     condition     = toset([for p in aws_lightsail_instance_public_ports.box.port_info : "${p.protocol} ${p.from_port}-${p.to_port}"]) == toset(["tcp 22-22", "tcp 80-80", "tcp 443-443"])
