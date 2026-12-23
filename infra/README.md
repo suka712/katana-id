@@ -156,3 +156,20 @@ and 386,850 POSTs that nginx may not repeat.
 Nothing here has met AWS yet: no `plan` against the account, and no speed measured
 on a server this small. At 1,000 checks a second on a Mac, the three replicas,
 nginx and Redis peaked at 201 MiB together, of the server's 1 GB.
+
+## Kubernetes
+
+`infra/helm` is a chart for a cluster you already have: the server, and optionally
+a verifier beside a tool and the audit log's ingester. Production doesn't use it.
+Postgres, Redis, NATS and ClickHouse are yours to bring, and so is whatever lets
+traffic in: there is no Ingress in it.
+
+```sh
+kubectl create secret generic katana --from-literal=DB_URL=... --from-literal=RESEND_API_KEY=... \
+  --from-literal=SIGNING_SECRET=... --from-literal=REDIS_PASSWORD=...
+helm upgrade --install katana infra/helm --set image.tag=<full commit SHA> --set redisURL=redis://redis:6379/0
+```
+
+`scripts/test-helm.sh` installs it on a throwaway cluster on your own machine (it
+needs Docker, kind, helm and kubectl) and checks that no request fails during a
+rollout, a broken rollout and a drained node, and that the autoscaler reacts.

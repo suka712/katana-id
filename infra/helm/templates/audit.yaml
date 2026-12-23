@@ -1,0 +1,31 @@
+{{- if .Values.audit.enabled }}
+{{- $c := dict "root" . "part" "audit" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: katana-audit
+  labels: {{- include "katana.labels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "katana.labels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "katana.labels" $c | nindent 8 }}
+    spec:
+      {{- include "katana.pod" $c | nindent 6 }}
+      containers:
+        - name: audit
+          {{- include "katana.container" $c | nindent 10 }}
+          args:
+            - -addr=:8091
+            - -nats={{ required "the audit log needs natsURL" .Values.natsURL }}
+          env:
+            - { name: KATANA_CLICKHOUSE, valueFrom: { secretKeyRef: { name: {{ .Values.existingSecret }}, key: KATANA_CLICKHOUSE } } }
+          ports:
+            - { name: http, containerPort: 8091 } # /health and /metrics
+          # /health asks ClickHouse, which a restart here would not bring back.
+          readinessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 5 }
+          livenessProbe: { tcpSocket: { port: http }, periodSeconds: 10, failureThreshold: 3 }
+          resources: {{- toYaml .Values.audit.resources | nindent 12 }}
+{{- end }}

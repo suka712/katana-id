@@ -1,0 +1,110 @@
+# What the chart expects to find, for scripts/test-helm.sh only: nothing here
+# keeps its data.
+apiVersion: v1
+kind: Secret
+metadata: { name: katana }
+stringData:
+  DB_URL: postgres://postgres@postgres:5432/postgres?sslmode=disable
+  RESEND_API_KEY: none
+  SIGNING_SECRET: test-only-test-only-test-only-test-only
+  REDIS_PASSWORD: test-only
+  KATANA_CLICKHOUSE: http://katana:test-only@clickhouse:8123/katana
+---
+apiVersion: v1
+kind: Service
+metadata: { name: postgres }
+spec: { selector: { app: postgres }, ports: [{ port: 5432 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: postgres }
+spec:
+  selector: { matchLabels: { app: postgres } }
+  template:
+    metadata: { labels: { app: postgres } }
+    spec:
+      nodeSelector: { node-role.kubernetes.io/control-plane: "" } # the test empties the other nodes
+      tolerations: [{ operator: Exists }]
+      containers:
+        - name: postgres
+          image: postgres:17
+          env: [{ name: POSTGRES_HOST_AUTH_METHOD, value: trust }]
+          readinessProbe: { exec: { command: [pg_isready, -h, 127.0.0.1, -U, postgres] }, periodSeconds: 2 }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: redis }
+spec: { selector: { app: redis }, ports: [{ port: 6379 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: redis }
+spec:
+  selector: { matchLabels: { app: redis } }
+  template:
+    metadata: { labels: { app: redis } }
+    spec:
+      nodeSelector: { node-role.kubernetes.io/control-plane: "" }
+      tolerations: [{ operator: Exists }]
+      containers:
+        - name: redis
+          image: redis:8-alpine
+          args: [redis-server, --requirepass, test-only, --save, ""]
+          readinessProbe: { tcpSocket: { port: 6379 }, periodSeconds: 2 }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: nats }
+spec: { selector: { app: nats }, ports: [{ port: 4222 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: nats }
+spec:
+  selector: { matchLabels: { app: nats } }
+  template:
+    metadata: { labels: { app: nats } }
+    spec:
+      nodeSelector: { node-role.kubernetes.io/control-plane: "" }
+      tolerations: [{ operator: Exists }]
+      containers:
+        - name: nats
+          image: nats:2.15-alpine
+          args: [--jetstream, --store_dir=/data, --http_port=8222]
+          readinessProbe: { httpGet: { path: /healthz, port: 8222 }, periodSeconds: 2 }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: clickhouse }
+spec: { selector: { app: clickhouse }, ports: [{ port: 8123 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: clickhouse }
+spec:
+  selector: { matchLabels: { app: clickhouse } }
+  template:
+    metadata: { labels: { app: clickhouse } }
+    spec:
+      nodeSelector: { node-role.kubernetes.io/control-plane: "" }
+      tolerations: [{ operator: Exists }]
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:26.11
+          env:
+            - { name: CLICKHOUSE_DB, value: katana }
+            - { name: CLICKHOUSE_USER, value: katana }
+            - { name: CLICKHOUSE_PASSWORD, value: test-only }
+          readinessProbe: { httpGet: { path: /ping, port: 8123 }, periodSeconds: 2 }
+---
+# Agents and tools, sending requests all through the test.
+apiVersion: v1
+kind: Pod
+metadata: { name: load }
+spec:
+  nodeSelector: { node-role.kubernetes.io/control-plane: "" }
+  tolerations: [{ operator: Exists }]
+  containers:
+    - name: load
+      image: curlimages/curl:8.21.0
+      command: [sleep, infinity]
