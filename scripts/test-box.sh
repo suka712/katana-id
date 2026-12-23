@@ -60,12 +60,12 @@ docker exec $ID sh -euc '
 
 step "setup.sh"
 docker exec $ID sh /setup.sh > "$TMP/setup.log" 2>&1 || { tail -20 "$TMP/setup.log"; exit 1; }
-# systemd would start it, and give it control groups of its own.
+# systemd would start it, and give it control groups of its own and 1024 open files.
 docker exec -d $ID sh -c '
   mkdir -p /sys/fs/cgroup/init
   while ! { xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs || :
             sed -e "s/ / +/g" -e "s/^/+/" < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control; }; do :; done
-  dockerd > /var/log/dockerd.log 2>&1'
+  ulimit -Sn 1024; dockerd > /var/log/dockerd.log 2>&1'
 for _ in $(seq 60); do docker exec $ID docker info >/dev/null 2>&1 && break; sleep 1; done
 docker exec $ID docker load -q -i /images.tar >/dev/null
 docker exec $ID sh -c 'docker --version; docker compose version'
@@ -158,7 +158,7 @@ docker exec $ID-runner sh -euc '
   [ "$(sort -u /verify)" = 200 ] && ! grep -qv -e 401 -e 429 /grants'
 
 step "after a restart of Docker"
-docker exec $ID sh -c 'pkill dockerd; sleep 3; docker ps -q 2>/dev/null; dockerd > /var/log/dockerd2.log 2>&1 &' >/dev/null
+docker exec $ID sh -c 'pkill dockerd; sleep 3; docker ps -q 2>/dev/null; ulimit -Sn 1024; dockerd > /var/log/dockerd2.log 2>&1 &' >/dev/null
 sleep 8
 docker exec $ID-runner curl -sf -o /dev/null -w 'https: %{http_code}\n' --cacert /root.pem https://api.katanaid.com/health
 docker exec $ID docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
