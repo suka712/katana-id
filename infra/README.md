@@ -4,8 +4,9 @@ The API runs on one Lightsail server in Singapore, for **$5 a month**. The
 database is on Neon and isn't managed here, so no `terraform destroy` can reach
 it.
 
-> **Not applied yet.** What serves today is an older version in one Lightsail
-> container, also $7. [Moving over](#moving-over) has the steps.
+> **Moving over.** The server exists since Dec 24, 2026, at `52.76.167.9`, with
+> nothing deployed on it yet. What serves today is an older version in one Lightsail
+> container, for $7. [Moving over](#moving-over) has the steps; 1 and 2 are done.
 
 ```
         api.katanaid.com
@@ -44,7 +45,10 @@ infra/box/deploy.sh <full commit SHA>     # an older one rolls back
 
 Each replica in turn is taken out of nginx, replaced, and put back once it passes
 `/health`. If one never does, those already changed go back to the last version
-and the deploy fails. Migrations run at start-up and are not rolled back.
+and the deploy fails. Migrations run at start-up and are not rolled back: an older
+build starts on the newer database as it is, so a migration may only make changes
+the build before it can live with. (Builds from before Dec 24, 2026 don't start on
+a newer database.)
 
 If ksx is off, someone has to build the image:
 
@@ -143,6 +147,11 @@ pipeline may ask, from `main` only, and nothing else. Whoever gets in is root.
   terminal.
 - **Nobody is told when it goes down.** An uptime check on
   `https://api.katanaid.com/health` is still to be set up.
+
+- **A bigger one:** AWS lets this account create only the smallest size (512 MB,
+  $5) until AWS Support lifts that. Then set `bundle_id` in `box/main.tf` to
+  `micro_3_0` (1 GB, $7) and apply: it makes a new server with the same address.
+  Then step 4.
 
 ## Checked, and not
 
