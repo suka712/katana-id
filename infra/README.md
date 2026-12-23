@@ -161,13 +161,14 @@ pipeline may ask, from `main` only, and nothing else. Whoever gets in is root.
 [`scripts/test-box.sh`](../scripts/test-box.sh) rehearses all of it on one machine,
 with a pretend AWS: a bare Ubuntu runs `setup.sh`, and `deploy.sh` puts the API on
 it over SSH with a certificate from Let's Encrypt's test server. Then it deploys a
-good build and one that doesn't start, under load. On a Mac (Dec 22, 2026), all
-894,250 requests were answered: 507,400 checks of a token from before the deploy,
-and 386,850 POSTs that nginx may not repeat.
+good build and one that doesn't start, under load, watched by a Prometheus with
+ksx's configuration. On a Mac (Dec 24, 2026), all 900,300 requests were answered:
+510,650 checks of a token from before the deploy, and 389,650 POSTs that nginx may
+not repeat. No alert fired.
 
 **Memory is tight.** Of the server's 412 MB, Ubuntu takes about 170. The same
-rehearsal with only the 240 MB left, and 1 GB of swap, lost none of 1,275,650
-requests either, but used up to 183 MiB of the swap.
+rehearsal with only the 240 MB left, and 1 GB of swap (`MEMORY=240m`), lost none of
+1,417,000 requests either, but used up to 196 MiB of the swap.
 
 On the real server, right after the first deploy: the certificate is from Let's
 Encrypt, the fourth of four requests with made-up addresses got its 429, and one
