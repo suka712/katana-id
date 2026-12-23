@@ -4,9 +4,9 @@ The API runs on one Lightsail server in Singapore, for **$5 a month**. The
 database is on Neon and isn't managed here, so no `terraform destroy` can reach
 it.
 
-> **Moving over.** The server exists since Dec 24, 2026, at `52.76.167.9`, with
-> nothing deployed on it yet. What serves today is an older version in one Lightsail
-> container, for $7. [Moving over](#moving-over) has the steps; 1 and 2 are done.
+> **Live** at `https://api.katanaid.com` since Dec 24, 2026. Two steps of
+> [moving over](#moving-over) are left: the site doesn't use this API yet (5), and an
+> older version still runs in a Lightsail container, for another $7 a month (6).
 
 ```
         api.katanaid.com
@@ -162,9 +162,14 @@ good build and one that doesn't start, under load. On a Mac (Dec 22, 2026), all
 894,250 requests were answered: 507,400 checks of a token from before the deploy,
 and 386,850 POSTs that nginx may not repeat.
 
-Nothing here has met AWS yet: no `plan` against the account, and no speed measured
-on a server this small. At 1,000 checks a second on a Mac, the three replicas,
-nginx and Redis peaked at 201 MiB together, of the server's 1 GB.
+**Memory is tight.** Of the server's 412 MB, Ubuntu takes about 170. The same
+rehearsal with only the 240 MB left, and 1 GB of swap, lost none of 1,275,650
+requests either, but used up to 183 MiB of the swap.
+
+On the real server, right after the first deploy: the certificate is from Let's
+Encrypt, the fourth of four requests with made-up addresses got its 429, and one
+from another network didn't. 40 health checks from a Mac took 39 ms at the median.
+**Not measured there:** speed under load, and a token's whole life.
 
 ## Kubernetes
 

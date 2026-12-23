@@ -116,6 +116,7 @@ docker exec $ID-runner sh -euc '
   echo "by IP address: nothing"
   curl -sN -m 2 --cacert /root.pem https://api.katanaid.com/v1/revocations | grep -q "event: ready"
   echo "revocation feed: open"'
+! docker exec $ID sh -c 'cd /opt/katana && docker compose logs lb 2>&1' | grep 'open file resource limit' || { echo "nginx may open too few files" >&2; exit 1; }
 
 step "second deploy, under load"
 sql() { docker exec $ID-db psql -qtAX -U postgres -c "$1"; }

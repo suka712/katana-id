@@ -29,6 +29,7 @@ services:
     command: [nginx, -c, /etc/nginx/katana/nginx.conf, -g, daemon off;]
     volumes: ["./nginx:/etc/nginx/katana:ro", "acme:/var/lib/acme"]
     ports: ["80:80", "443:443"]
+    ulimits: { nofile: 65536 } # two for each of nginx.conf's 4096 connections; Ubuntu gives 1024
     mem_limit: 64m
     restart: always
 
