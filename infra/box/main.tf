@@ -82,6 +82,33 @@ resource "aws_iam_role_policy" "ci" {
   })
 }
 
+# Lets Prometheus read the metrics (ops/ksx). Made here, but neither it nor
+# anything it could be worked out from is in the state. For a new one, raise the
+# version, apply, then `deploy.sh --secrets`, a deploy and ops/ksx/install.sh.
+ephemeral "random_password" "metrics" {
+  length  = 48
+  special = false
+}
+
+resource "aws_ssm_parameter" "metrics_token" {
+  name             = "/katana/METRICS_TOKEN"
+  type             = "SecureString"
+  value_wo         = ephemeral.random_password.metrics.result
+  value_wo_version = 1
+}
+
+# DNS is at PA Vietnam and changed by hand. Terraform only looks: every plan
+# warns if the name doesn't lead here.
+check "dns" {
+  data "dns_a_record_set" "api" {
+    host = "api.katanaid.com"
+  }
+  assert {
+    condition     = data.dns_a_record_set.api.addrs == tolist([aws_lightsail_static_ip.box.ip_address])
+    error_message = "api.katanaid.com needs one A record, ${aws_lightsail_static_ip.box.ip_address}. It has: ${join(", ", data.dns_a_record_set.api.addrs)}"
+  }
+}
+
 output "address" {
   description = "Where api.katanaid.com has to point (an A record)"
   value       = aws_lightsail_static_ip.box.ip_address

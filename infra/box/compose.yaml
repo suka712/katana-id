@@ -10,6 +10,7 @@ x-server: &server
   env_file: [/etc/katana/given.env, /etc/katana/signing.env]
   environment:
     PORT: "8080"
+    METRICS_ADDR: ":9464" # nginx.conf says who gets to read them
     ALLOWED_ORIGINS: https://katanaid.com,https://www.katanaid.com
     ISSUER_URL: https://api.katanaid.com
     TRUSTED_PROXIES: "1" # lb
@@ -31,6 +32,26 @@ services:
     ports: ["80:80", "443:443"]
     ulimits: { nofile: 65536 } # two for each of nginx.conf's 4096 connections; Ubuntu gives 1024
     mem_limit: 64m
+    restart: always
+
+  # The box's own memory, swap, disk and CPU, beside the replicas' metrics.
+  host:
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.loadavg
+      - --collector.meminfo
+      - --collector.pressure
+      - --collector.vmstat
+      - --collector.filesystem
+      - --collector.filesystem.mount-points-include=^/disk$$
+    volumes: ["/etc/hostname:/disk:ro"] # any file on the disk shows how full it is
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    environment: { GOMEMLIMIT: 20MiB }
+    mem_limit: 32m
     restart: always
 
   # Rate limits and recent revocations. Nothing in it needs to survive: limits

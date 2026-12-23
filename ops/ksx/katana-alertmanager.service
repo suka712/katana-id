@@ -1,0 +1,9 @@
+[Unit]
+Description=Alertmanager for Katana
+[Service]
+WorkingDirectory=%h/.local/share/katana-monitoring
+ExecStart=%h/.local/share/katana-monitoring/bin/alertmanager --config.file=alertmanager.yml --storage.path=alertmanager-data --web.listen-address=127.0.0.1:9094 --cluster.listen-address=
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=default.target

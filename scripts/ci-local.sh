@@ -47,9 +47,11 @@ policy() {
 }
 
 alerts() {
-  docker run --rm -v "$PWD/ops/prometheus:/ops:ro" -w /ops --entrypoint sh prom/prometheus:v3.9.0 -euc '
+  docker run --rm -v "$PWD/ops:/ops:ro" -w /ops/prometheus --entrypoint sh prom/prometheus:v3.9.0 -euc '
     promtool check config prometheus.yml
-    promtool test rules alerts_test.yml'
+    promtool test rules alerts_test.yml
+    ksx=$(mktemp -d) && cp alerts.yml ../ksx/prometheus.yml $ksx/ && touch $ksx/metrics-token
+    promtool check config $ksx/prometheus.yml'
 }
 
 terraform() {

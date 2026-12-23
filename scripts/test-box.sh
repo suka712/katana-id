@@ -3,15 +3,18 @@
 # deploy.sh puts the API on it over SSH, three times: for the first time, then
 # under load a good build and one that doesn't start. No request may fail, and
 # the bad build may change nothing. The certificate comes from Pebble, Let's Encrypt's test server.
+# A Prometheus watches all of it with ksx's configuration (ops/ksx).
 #
 # Pretend: AWS (a script that answers as its CLI would) and the database (a
 # local Postgres). Needs Docker, and takes a few minutes.
+#
+#   MEMORY=240m scripts/test-box.sh    with what Ubuntu leaves free on the real one
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID=katana-box-test
 TMP=$(mktemp -d)
 cleanup() {
-  docker rm -fv $ID-load $ID-runner $ID $ID-db $ID-pebble >/dev/null 2>&1 || true
+  docker rm -fv $ID-prom $ID-runner $ID $ID-db $ID-pebble >/dev/null 2>&1 || true
   docker network rm $ID >/dev/null 2>&1 || true
   docker volume rm $ID >/dev/null 2>&1 || true
   rm -rf "$TMP"
@@ -42,7 +45,7 @@ JSON
 docker run -d --name $ID-pebble --network $ID --network-alias pebble.test -v "$TMP/pebble.json:/pebble.json:ro" \
   ghcr.io/letsencrypt/pebble:latest -config /pebble.json >/dev/null
 docker volume create $ID >/dev/null
-docker run -d --privileged --name $ID --network $ID --network-alias api.katanaid.com -v $ID:/var/lib/docker \
+docker run -d --privileged ${MEMORY:+--memory $MEMORY --memory-swap $((${MEMORY%m} + 1024))m --cpus 2} --name $ID --network $ID --network-alias api.katanaid.com -v $ID:/var/lib/docker \
   -v "$PWD/infra/box/setup.sh:/setup.sh:ro" -v "$TMP/images.tar:/images.tar:ro" ubuntu:24.04 sleep infinity >/dev/null
 
 # What Lightsail's Ubuntu has and this one doesn't: sudo, and an SSH server that
@@ -85,12 +88,14 @@ json.dump({"accessDetails": {"username": "ubuntu", "ipAddress": ip, "privateKey"
   "certKey": open(tmp + "/key-cert.pub").read(), "hostKeys": [{"algorithm": algorithm, "publicKey": key}]}},
   open(tmp + "/access.json", "w"))
 PY
+mkdir "$TMP/prom" && openssl rand -hex 24 > "$TMP/prom/metrics-token"
 cat > "$TMP/bin/aws" <<'SH'
 #!/bin/sh
 case "$*" in
   "lightsail get-instance-access-details --instance-name katana-box "*) cat /test/access.json ;;
   "ssm get-parameter --name /katana/DB_URL "*) echo 'postgres://postgres:pw@db.test:5432/postgres?sslmode=disable' ;;
   "ssm get-parameter --name /katana/RESEND_API_KEY "*) echo none ;;
+  "ssm get-parameter --name /katana/METRICS_TOKEN "*) cat /test/prom/metrics-token ;;
   *) echo "unexpected: aws $*" >&2; exit 1 ;;
 esac
 SH
@@ -117,6 +122,29 @@ docker exec $ID-runner sh -euc '
   curl -sN -m 2 --cacert /root.pem https://api.katanaid.com/v1/revocations | grep -q "event: ready"
   echo "revocation feed: open"'
 ! docker exec $ID sh -c 'cd /opt/katana && docker compose logs lb 2>&1' | grep 'open file resource limit' || { echo "nginx may open too few files" >&2; exit 1; }
+
+step "metrics, for those with the token"
+docker exec $ID-runner sh -euc '
+  code() { curl -s -o /dev/null -w "%{http_code}" --cacert /root.pem "$@"; }
+  at=https://api.katanaid.com/internal/metrics token=$(cat /test/prom/metrics-token)
+  for who in server1 server2 server3 host; do
+    [ "$(code -H "Authorization: Bearer $token" $at/$who)" = 200 ]
+    [ "$(code $at/$who) $(code -H "Authorization: Bearer x$token" $at/$who) $(code -H "Authorization: Bearer" $at/$who)" = "404 404 404" ]
+  done
+  [ "$(code -H "Authorization: Bearer $token" $at/redis) $(code https://api.katanaid.com/metrics)" = "404 404" ]
+  echo "with the token: 200, without: 404"'
+docker cp -q $ID-runner:/root.pem "$TMP/prom/root.pem"
+cp ops/prometheus/alerts.yml "$TMP/prom/"
+sed 's/_interval: 30s/_interval: 2s/g' ops/ksx/prometheus.yml > "$TMP/prom/prometheus.yml"
+chmod -R a+rX "$TMP/prom"
+docker run -d --name $ID-prom --network $ID -v "$TMP/prom:/prom:ro" -e SSL_CERT_FILE=/prom/root.pem prom/prometheus:v3.17.0 \
+  --config.file=/prom/prometheus.yml --storage.tsdb.path=/tmp/data >/dev/null
+ask() { docker exec $ID-runner curl -sG "http://$ID-prom:9090/api/v1/query" --data-urlencode "query=$1" |
+  python3 -c 'import json,sys; print(" ".join(sorted(r["metric"].get(sys.argv[1],"") + "=" + r["value"][1] for r in json.load(sys.stdin)["data"]["result"])))' "${2:-instance}"; }
+for _ in $(seq 30); do docker exec $ID-runner curl -sf http://$ID-prom:9090/-/ready >/dev/null && break; sleep 1; done
+for _ in $(seq 30); do [[ $(ask 'sum(up)') == "=4" ]] && break; sleep 1; done
+ask up
+[[ $(ask 'sum(up)') == "=4" ]]
 
 step "second deploy, under load"
 sql() { docker exec $ID-db psql -qtAX -U postgres -c "$1"; }
@@ -162,4 +190,10 @@ docker exec $ID sh -c 'pkill dockerd; sleep 3; docker ps -q 2>/dev/null; ulimit 
 sleep 8
 docker exec $ID-runner curl -sf -o /dev/null -w 'https: %{http_code}\n' --cacert /root.pem https://api.katanaid.com/health
 docker exec $ID docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+echo "watched: $(ask up)"
+echo "checks counted at its busiest: $(ask 'floor(max_over_time(sum(rate(katana_verifications_total[10s]))[10m:2s]))') a second"
+echo "alerts: $(ask 'ALERTS{alertstate="firing"}' alertname)"
+[[ $(ask 'sum(up)') == "=4" && -z $(ask 'ALERTS{alertstate="firing"}' alertname) ]]
+[[ -n $(ask 'node_vmstat_oom_kill') && -n $(ask 'node_filesystem_size_bytes{mountpoint="/disk"}') && -n $(ask 'node_memory_SwapFree_bytes') ]]
+[[ -z ${MEMORY:-} ]] || docker exec $ID sh -c 'cd /sys/fs/cgroup; echo "memory: $(($(cat memory.max)>>20)) MiB; swap used: $(($(cat memory.swap.current)>>20)) MiB, at most $(($(cat memory.swap.peak)>>20)); killed for memory: $(sed -n "s/^oom_kill //p" memory.events)"'
 echo "All good"

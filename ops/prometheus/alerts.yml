@@ -34,3 +34,60 @@ groups:
         labels: { severity: ticket }
         annotations:
           summary: "{{ $value | humanize }} audit batches wait for ClickHouse, and more come than go"
+
+  # The live server, as seen from ksx (ops/ksx).
+  - name: katana-live
+    rules:
+      - alert: KatanaDown
+        expr: sum(up{job="katana-server"}) == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: "No replica of the API can be reached: the server, its certificate or its DNS name is gone"
+      - alert: ReplicaDown
+        # A deploy takes each away for some seconds.
+        expr: up{job="katana-server"} == 0
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "{{ $labels.instance }} has been down for 10 minutes; the others carry on"
+      - alert: ServerErrors
+        expr: >
+          sum(rate(katana_http_requests_total{job="katana-server",status=~"5.."}[5m]))
+          / sum(rate(katana_http_requests_total{job="katana-server"}[5m])) > 0.01
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of requests end in a server error"
+      - alert: RedisGone
+        expr: sum(increase(katana_rate_limit_alone_total{job="katana-server"}[10m])) > 0
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Replicas count rate limits alone: Redis doesn't answer them"
+      - alert: HostUnwatched
+        expr: up{job="katana-host"} == 0
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "The server's memory and disk can't be read"
+      - alert: MemoryTight
+        # Swap counts: the server always uses some of it.
+        expr: >
+          (node_memory_MemAvailable_bytes + node_memory_SwapFree_bytes)
+          / (node_memory_MemTotal_bytes + node_memory_SwapTotal_bytes) < 0.2
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Only {{ $value | humanizePercentage }} of the server's memory and swap is left"
+      - alert: OutOfMemory
+        expr: increase(node_vmstat_oom_kill[10m]) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "The server ran out of memory and killed something"
+      - alert: DiskFilling
+        expr: node_filesystem_avail_bytes{mountpoint="/disk"} / node_filesystem_size_bytes{mountpoint="/disk"} < 0.15
+        for: 30m
+        labels: { severity: ticket }
+        annotations:
+          summary: "The server's disk has {{ $value | humanizePercentage }} left"

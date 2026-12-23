@@ -3,9 +3,9 @@
 # AWS login (`aws login`); GitLab's `deploy` job runs it too.
 #
 #   infra/box/deploy.sh <full commit SHA>
-#   infra/box/deploy.sh --secrets     copies DB_URL and RESEND_API_KEY from SSM
-#                                     to the box; before the first deploy, and
-#                                     when one of them changes
+#   infra/box/deploy.sh --secrets     copies DB_URL, RESEND_API_KEY and
+#                                     METRICS_TOKEN from SSM to the box; before
+#                                     the first deploy, and when one changes
 set -euo pipefail
 cd "$(dirname "$0")"
 export AWS_REGION="${AWS_REGION:-ap-southeast-1}"
@@ -46,8 +46,11 @@ if [[ $1 == --secrets ]]; then
     [[ -n $value && $value != *\'* ]] || { echo "$name is empty or has a ' in it" >&2; exit 1; }
     printf "%s='%s'\n" "$name" "$value"
   done > "$TMP/given.env"
+  # In a file of its own: nginx needs it, the replicas don't.
+  aws ssm get-parameter --name /katana/METRICS_TOKEN --with-decryption --query Parameter.Value --output text > "$TMP/metrics-token"
   box 'sudo install -m 600 /dev/stdin /etc/katana/given.env' < "$TMP/given.env"
-  echo "The box has both. They take effect with the next deploy."
+  box 'sudo install -m 600 /dev/stdin /etc/katana/metrics-token' < "$TMP/metrics-token"
+  echo "The box has them. They take effect with the next deploy."
   exit
 fi
 

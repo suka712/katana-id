@@ -60,3 +60,98 @@ tests:
         exp_alerts:
           - exp_labels: { severity: page, instance: a }
             exp_annotations: { summary: "a dropped 5 audit events in 10 minutes" }
+  - name: one replica down is a ticket, all of them a page
+    interval: 1m
+    input_series:
+      - { series: 'up{job="katana-server",instance="server1"}', values: "1 0x30" }
+      - { series: 'up{job="katana-server",instance="server2"}', values: "1x15 0x15" }
+      - { series: 'up{job="katana-host",instance="host"}', values: "1x31" }
+    alert_rule_test:
+      - eval_time: 5m # as long as this it could be a deploy
+        alertname: ReplicaDown
+      - eval_time: 14m
+        alertname: ReplicaDown
+        exp_alerts:
+          - exp_labels: { severity: ticket, job: katana-server, instance: server1 }
+            exp_annotations: { summary: "server1 has been down for 10 minutes; the others carry on" }
+      - eval_time: 14m
+        alertname: KatanaDown
+      - eval_time: 19m
+        alertname: KatanaDown
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "No replica of the API can be reached: the server, its certificate or its DNS name is gone" }
+      - eval_time: 30m
+        alertname: HostUnwatched
+  - name: a server that can't be looked into
+    interval: 1m
+    input_series:
+      - { series: 'up{job="katana-server",instance="server1"}', values: "1x20" }
+      - { series: 'up{job="katana-host",instance="host"}', values: "1 0x19" }
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HostUnwatched
+        exp_alerts:
+          - exp_labels: { severity: ticket, job: katana-host, instance: host }
+            exp_annotations: { summary: "The server's memory and disk can't be read" }
+      - eval_time: 15m
+        alertname: KatanaDown
+  - name: server errors page, refusals don't
+    interval: 1m
+    input_series:
+      - { series: 'katana_http_requests_total{job="katana-server",status="200"}', values: "0+90x20" }
+      - { series: 'katana_http_requests_total{job="katana-server",status="401"}', values: "0+500x20" }
+      - { series: 'katana_http_requests_total{job="katana-server",status="500"}', values: "0x10 10+10x9" }
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ServerErrors
+      - eval_time: 19m
+        alertname: ServerErrors
+        exp_alerts:
+          - exp_labels: { severity: page }
+            exp_annotations: { summary: "1.667% of requests end in a server error" }
+  - name: replicas without Redis
+    interval: 1m
+    input_series:
+      - { series: 'katana_rate_limit_alone_total{job="katana-server",instance="server1"}', values: "0x5 1+1x20" }
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: RedisGone
+      - eval_time: 20m
+        alertname: RedisGone
+        exp_alerts:
+          - exp_labels: { severity: ticket }
+            exp_annotations: { summary: "Replicas count rate limits alone: Redis doesn't answer them" }
+  - name: a server short of memory and disk
+    interval: 1m
+    input_series:
+      # In MB. "tight" has 90 of 1436 left; "live" is the real one on a quiet day.
+      - { series: 'node_memory_MemAvailable_bytes{instance="tight"}', values: "40x40" }
+      - { series: 'node_memory_SwapFree_bytes{instance="tight"}', values: "50x40" }
+      - { series: 'node_memory_MemTotal_bytes{instance="tight"}', values: "412x40" }
+      - { series: 'node_memory_SwapTotal_bytes{instance="tight"}', values: "1024x40" }
+      - { series: 'node_memory_MemAvailable_bytes{instance="live"}', values: "142x40" }
+      - { series: 'node_memory_SwapFree_bytes{instance="live"}', values: "808x40" }
+      - { series: 'node_memory_MemTotal_bytes{instance="live"}', values: "412x40" }
+      - { series: 'node_memory_SwapTotal_bytes{instance="live"}', values: "1024x40" }
+      - { series: 'node_vmstat_oom_kill{instance="tight"}', values: "0x20 1x20" }
+      - { series: 'node_filesystem_avail_bytes{instance="tight",mountpoint="/disk"}', values: "2x40" }
+      - { series: 'node_filesystem_size_bytes{instance="tight",mountpoint="/disk"}', values: "20x40" }
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: MemoryTight
+        exp_alerts:
+          - exp_labels: { severity: ticket, instance: tight }
+            exp_annotations: { summary: "Only 6.267% of the server's memory and swap is left" }
+      - eval_time: 15m
+        alertname: OutOfMemory
+      - eval_time: 25m
+        alertname: OutOfMemory
+        exp_alerts:
+          - exp_labels: { severity: page, instance: tight }
+            exp_annotations: { summary: "The server ran out of memory and killed something" }
+      - eval_time: 35m
+        alertname: DiskFilling
+        exp_alerts:
+          - exp_labels: { severity: ticket, instance: tight, mountpoint: /disk }
+            exp_annotations: { summary: "The server's disk has 10% left" }

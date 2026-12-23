@@ -79,7 +79,7 @@ to read.
 
 ## Metrics
 
-Prometheus metrics, on an address of their own so they are never public:
+Prometheus metrics, on an address of their own, which should stay private:
 `METRICS_ADDR` for the server, `-metrics` for `katana-verifier`, and
 `/metrics` on `katana-audit`'s `-addr`.
 
@@ -108,6 +108,37 @@ Lag compares two machines' clocks, so it is as good as their clocks are.
 revocations and lost audit events; `alerts_test.yml` tests each with
 `promtool test rules`. The dashboard is
 [`grafana/dashboards/katana.json`](grafana/dashboards/katana.json).
+
+## The live server
+
+The live server is small, so it only answers questions. A Prometheus on ksx, a home
+server, asks each replica and the machine itself every 30 seconds, at
+`https://api.katanaid.com/internal/metrics/<server1, server2, server3 or host>`.
+Without the right token that is a 404. As the questions come in by the front door, a
+dead certificate or DNS name shows up too.
+
+```bash
+ops/ksx/install.sh you@example.com     # who gets the alerts; needs an AWS login
+```
+
+That sets ksx up, or updates it after a change to [`ksx/`](ksx), the alerts or the
+dashboard. It runs a Prometheus and an Alertmanager of its own, for ksx's user,
+reachable from ksx only. To the Grafana that is there already it adds one data source
+and one dashboard, and restarts it the first time.
+
+Alerts go by email through Resend, with the key that sends sign-in codes, so ksx
+holds a copy of it. What pages:
+
+- no replica answers for 2 minutes
+- over 1% of requests end in a server error
+- the server ran out of memory
+- slow checks, late revocations, lost audit events
+
+One replica down, little memory or disk left, and Redis gone are emails of the same
+kind, marked `ticket`.
+
+**What this misses:** nobody is told if ksx itself is off. And the live server sends
+no traces: it has no memory to spare for a collector, and none runs elsewhere.
 
 ## Traces
 
