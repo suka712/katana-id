@@ -10,10 +10,17 @@ mock_provider "aws" {
   }
 }
 
-run "costs_seven_dollars" {
+run "costs_five_dollars" {
   assert {
-    condition     = aws_lightsail_instance.box.bundle_id == "micro_3_0" && length(aws_lightsail_instance.box.add_on) == 0
+    condition     = aws_lightsail_instance.box.bundle_id == "nano_3_0" && length(aws_lightsail_instance.box.add_on) == 0
     error_message = "A bigger box or snapshots cost more. If that is meant, change the price in infra/README.md too."
+  }
+}
+
+run "names_dont_clash" {
+  assert {
+    condition     = aws_lightsail_instance.box.name != aws_lightsail_static_ip.box.name
+    error_message = "Lightsail refuses a server with the name of an address."
   }
 }
 

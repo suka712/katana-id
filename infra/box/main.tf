@@ -1,12 +1,12 @@
-# One Lightsail server for the whole API: $7 a month, with its address and 2 TB
+# One Lightsail server for the whole API: $5 a month, with its address and 1 TB
 # of traffic. compose.yaml is what runs on it; deploy.sh puts it there.
 
 resource "aws_lightsail_instance" "box" {
-  name              = "katana"
+  name              = "katana-box" # Lightsail wants every name unique, also against the address's
   availability_zone = "ap-southeast-1a"
   blueprint_id      = "ubuntu_24_04"
-  bundle_id         = "micro_3_0" # 1 GB, 2 vCPUs that can't both run flat out all day
-  ip_address_type   = "ipv4"      # over IPv6, Docker would hide who is calling from the rate limits
+  bundle_id         = "nano_3_0" # 512 MB, 2 vCPUs that can't run flat out for long; see infra/README.md for more
+  ip_address_type   = "ipv4"     # over IPv6, Docker would hide who is calling from the rate limits
   user_data         = file("${path.module}/setup.sh")
 }
 

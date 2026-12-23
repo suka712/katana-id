@@ -9,7 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export AWS_REGION="${AWS_REGION:-ap-southeast-1}"
-BOX="${BOX:-katana}"
+BOX="${BOX:-katana-box}"
 [[ ${1:-} == --secrets || ${1:-} =~ ^[0-9a-f]{40}$ ]] || { sed -n '2,9s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 
 # Lightsail hands out an SSH key that works for a few minutes, and the box's own

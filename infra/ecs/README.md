@@ -1,6 +1,6 @@
 # KatanaID on ECS: for later
 
-> **Not in use, and never applied.** KatanaID runs on one $7 server
+> **Not in use, and never applied.** KatanaID runs on one $5 server
 > ([`infra/box`](../README.md)). This is the next size up, for when one server
 > isn't enough or may not go down: about **$70 a month**.
 
