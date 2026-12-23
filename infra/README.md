@@ -46,7 +46,7 @@ Each replica in turn is taken out of nginx, replaced, and put back once it passe
 `/health`. If one never does, those already changed go back to the last version
 and the deploy fails. Migrations run at start-up and are not rolled back.
 
-Until CI has minutes again, someone has to build the image:
+If ksx is off, someone has to build the image:
 
 ```bash
 SHA=$(git rev-parse origin/main); IMAGE=registry.gitlab.com/nauri/katana-id/server:$SHA
@@ -59,12 +59,15 @@ them, restarts that one: about a second offline for nginx, nothing for Redis.
 
 ## CI runner
 
-The checks run on ksx, a home server of ours: GitLab's free minutes ran out in
-December 2026. It is a runner for the whole `nauri` group and takes only jobs tagged
-`ksx`. Building the image and deploying don't have the tag, so the deploy job's AWS
-token never reaches it.
+CI runs on ksx, a home server of ours: GitLab's free minutes ran out in December
+2026, and its own runners are off. ksx has two runners for the whole `nauri` group:
 
-Jobs run in unprivileged containers, two at a time. They can reach the internet and
+- `ksx` runs the checks of any branch.
+- `ksx-deploy` takes only jobs from `main`: building the image and deploying. The
+  deploy job gets a short-lived AWS token there; no AWS keys are kept on ksx. Building
+  needs a privileged Docker container, which only this runner allows.
+
+Other jobs run in unprivileged containers. Two run at a time. They can reach the internet and
 their own test databases, but not the machine itself or its network. The runner
 asks GitLab for work, so ksx needs no open port. If checks sit at "pending", see
 whether ksx is on: `sudo gitlab-runner verify` there says if it is connected.
