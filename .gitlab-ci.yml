@@ -1,5 +1,9 @@
 # Checks everything; on main, builds the server image. Deploying it waits for someone to press play.
 # infra/README.md has the setup; scripts/ci-local.sh runs the checks on your machine.
+#
+# The checks run on our own runner (tag ksx, a home server), which takes only jobs
+# with its tag. Building the image and deploying don't have the tag, so the deploy
+# job's AWS token never reaches it.
 stages: [check, image, deploy]
 
 # A runner failing before the script runs (an image pull refused for rate
@@ -11,6 +15,7 @@ default:
 
 server:
   stage: check
+  tags: [ksx]
   image: golang:1.27
   services:
     - postgres:17
@@ -44,6 +49,7 @@ server:
 
 bench:
   stage: check
+  tags: [ksx]
   image: golang:1.27
   variables:
     GOPATH: $CI_PROJECT_DIR/.go
@@ -67,6 +73,7 @@ bench:
 # file and random policies (bench/policy, a module of its own because of OPA).
 policy:
   stage: check
+  tags: [ksx]
   image: golang:1.27
   variables:
     GOPATH: $CI_PROJECT_DIR/.go
@@ -84,6 +91,7 @@ policy:
 # The alert rules fire when they should, and only then.
 alerts:
   stage: check
+  tags: [ksx]
   image:
     name: prom/prometheus:v3.9.0
     entrypoint: [""]
@@ -97,6 +105,7 @@ alerts:
 # The Terraform is well formed and asks for the right things. Needs no AWS account.
 terraform:
   stage: check
+  tags: [ksx]
   image:
     name: hashicorp/terraform:1.17.3
     entrypoint: [""]
@@ -114,6 +123,7 @@ terraform:
 
 client:
   stage: check
+  tags: [ksx]
   image: node:22
   cache:
     key: pnpm-$CI_COMMIT_REF_SLUG
