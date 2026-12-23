@@ -4,9 +4,9 @@ The API runs on one Lightsail server in Singapore, for **$5 a month**. The
 database is on Neon and isn't managed here, so no `terraform destroy` can reach
 it.
 
-> **Live** at `https://api.katanaid.com` since Dec 24, 2026. Two steps of
-> [moving over](#moving-over) are left: the site doesn't use this API yet (5), and an
-> older version still runs in a Lightsail container, for another $7 a month (6).
+> **Live** at `https://api.katanaid.com` since Dec 24, 2026, and katanaid.com uses
+> it. One step of [moving over](#moving-over) is left: an older version still runs in
+> a Lightsail container, for another $7 a month (6).
 
 ```
         api.katanaid.com
@@ -23,7 +23,8 @@ it.
 
 | In [`box/`](box) | What |
 |---|---|
-| `main.tf` | The server, its address, its firewall, and the pipeline's way in |
+| `main.tf` | The server, its address, its firewall, the pipeline's way in, and the token for reading metrics |
+| `state.tf` | The bucket that holds Terraform's own state |
 | `setup.sh` | Runs once on a new server: Docker, security updates, two secrets |
 | `compose.yaml`, `nginx.conf` | What runs on it |
 | `deploy.sh` | Puts a commit on it; `roll.sh` is the half that runs there |
@@ -59,7 +60,7 @@ docker push $IMAGE     # after: docker login registry.gitlab.com
 ```
 
 A deploy that changes nginx's or Redis's version, or `compose.yaml`'s settings for
-them, restarts that one: about a second offline for nginx, nothing for Redis.
+them, restarts that one: about two seconds offline for nginx, nothing for Redis.
 
 ## CI runner
 
@@ -81,7 +82,7 @@ whether ksx is on: `sudo gitlab-runner verify` there says if it is connected.
 Signed in to AWS as an administrator, with Terraform 1.11 or later.
 
 ```bash
-# 1. Where Terraform keeps its state
+# 1. Where Terraform keeps its state. From step 2 on, state.tf looks after it.
 export AWS_REGION=ap-southeast-1
 aws s3 mb s3://katana-terraform-387219500825
 aws s3api put-bucket-versioning --bucket katana-terraform-387219500825 --versioning-configuration Status=Enabled
@@ -92,6 +93,8 @@ cd infra/box && terraform init && terraform apply
 
 3. At the DNS host, add an **A record** for `api.katanaid.com` with that address.
    nginx needs it to get the certificate. No AAAA record: the server has no IPv6.
+   DNS is at PA Vietnam and changed by hand, but every `terraform plan` warns when
+   the record is wrong.
 
 ```bash
 # 4. The API, once DNS answers and the server has had a few minutes to set up
@@ -122,6 +125,7 @@ not be.
 | | Where from | To change it |
 |---|---|---|
 | `DB_URL`, `RESEND_API_KEY` | SSM Parameter Store, under `/katana/`. A person puts them there. | Set it as below, then `deploy.sh --secrets` and deploy |
+| `METRICS_TOKEN` | Made by Terraform, which keeps it in SSM and not in its state | Raise `value_wo_version` in `main.tf`, apply, `deploy.sh --secrets`, deploy, then [`ops/ksx/install.sh`](../ops/README.md#the-live-server) |
 | `SIGNING_SECRET`, `REDIS_PASSWORD` | Made on the server when it is set up. They never leave it. | Make a new server |
 
 ```bash
@@ -145,9 +149,8 @@ pipeline may ask, from `main` only, and nothing else. Whoever gets in is root.
   end; agents ask for new ones.
 - **Logs:** `docker compose logs` in `/opt/katana`. The Lightsail console has a
   terminal.
-- **Nobody is told when it goes down.** An uptime check on
-  `https://api.katanaid.com/health` is still to be set up.
-
+- **Watching it** is ksx's job: a dashboard, and an email when something is wrong
+  ([`ops/README.md`](../ops/README.md#the-live-server)).
 - **A bigger one:** AWS lets this account create only the smallest size (512 MB,
   $5) until AWS Support lifts that. Then set `bundle_id` in `box/main.tf` to
   `micro_3_0` (1 GB, $7) and apply: it makes a new server with the same address.

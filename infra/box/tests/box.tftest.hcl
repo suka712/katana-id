@@ -8,7 +8,21 @@ mock_provider "aws" {
   mock_resource "aws_lightsail_instance" {
     defaults = { arn = "arn:aws:lightsail:ap-southeast-1:123456789012:Instance/1" }
   }
+  mock_resource "aws_lightsail_static_ip" {
+    defaults = { ip_address = "192.0.2.1" }
+  }
 }
+
+mock_provider "dns" {
+  mock_data "dns_a_record_set" {
+    defaults = { addrs = ["192.0.2.1"] }
+  }
+}
+
+# What is imported can't come from a mocked provider.
+override_resource { target = aws_s3_bucket.state }
+override_resource { target = aws_s3_bucket_versioning.state }
+override_resource { target = aws_s3_bucket_public_access_block.state }
 
 run "costs_five_dollars" {
   assert {
@@ -46,5 +60,22 @@ run "ci_can_only_reach_this_box_from_main" {
   assert {
     condition     = jsondecode(aws_iam_role_policy.ci.policy).Statement == [{ Effect = "Allow", Action = "lightsail:GetInstanceAccessDetails", Resource = "arn:aws:lightsail:ap-southeast-1:123456789012:Instance/1" }]
     error_message = "One action, one box."
+  }
+}
+
+run "metrics_token_stays_out_of_the_state" {
+  assert {
+    condition     = aws_ssm_parameter.metrics_token.type == "SecureString" && aws_ssm_parameter.metrics_token.value_wo == null && aws_ssm_parameter.metrics_token.value_wo_version == 1
+    error_message = "Only value_wo is kept out of the state."
+  }
+}
+
+run "nobody_else_reads_the_state" {
+  assert {
+    condition = alltrue([
+      aws_s3_bucket_public_access_block.state.block_public_acls, aws_s3_bucket_public_access_block.state.block_public_policy,
+      aws_s3_bucket_public_access_block.state.ignore_public_acls, aws_s3_bucket_public_access_block.state.restrict_public_buckets,
+    ]) && aws_s3_bucket_versioning.state.versioning_configuration[0].status == "Enabled"
+    error_message = "The state has to stay private, with old versions to go back to."
   }
 }

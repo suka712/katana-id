@@ -35,7 +35,9 @@ replace() { # which, with what: true if it is healthy within a minute
 # Whatever goes wrong before the loop leaves the replicas as they are.
 compose pull --policy missing
 [[ -e nginx/replicas.conf ]] || for i in 1 2 3; do echo "server server$i:8080 resolve;"; done > nginx/replicas.conf
-compose up -d --no-deps redis lb
+# The file is only for nginx's configuration: without a token nobody may watch.
+(umask 077; sed -n 's/^\([0-9A-Za-z]\{32,\}\)$/"Bearer \1" 1;/p' /etc/katana/metrics-token 2>/dev/null > nginx/metrics-token.conf || true)
+compose up -d --no-deps redis host lb
 compose exec -T lb nginx -c /etc/nginx/katana/nginx.conf -t -q
 trap 'spare none' EXIT
 

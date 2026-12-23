@@ -95,11 +95,13 @@ alerts:
     name: prom/prometheus:v3.9.0
     entrypoint: [""]
   rules:
-    - changes: [ops/prometheus/**/*, .gitlab-ci.yml]
+    - changes: [ops/prometheus/**/*, ops/ksx/**/*, .gitlab-ci.yml]
   script:
     - cd ops/prometheus
     - promtool check config prometheus.yml
     - promtool test rules alerts_test.yml
+    - ksx=$(mktemp -d) && cp alerts.yml ../ksx/prometheus.yml $ksx/ && touch $ksx/metrics-token
+    - promtool check config $ksx/prometheus.yml
 
 # The Terraform is well formed and asks for the right things. Needs no AWS account.
 terraform:

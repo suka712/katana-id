@@ -1,0 +1,20 @@
+# Watches the live API from ksx, a home server: it asks, so ksx needs no way in.
+# It comes in by the front door, so a dead certificate or DNS name shows as well.
+global: { scrape_interval: 30s, evaluation_interval: 30s }
+rule_files: [alerts.yml]
+alerting:
+  alertmanagers: [{ static_configs: [{ targets: ["127.0.0.1:9094"] }] }]
+scrape_configs:
+  - job_name: katana-server
+    scheme: https
+    authorization: { credentials_file: metrics-token }
+    static_configs: [{ targets: [server1, server2, server3] }]
+    relabel_configs: &by_name # "server1" is a path at the API, not a host
+      - { source_labels: [__address__], target_label: instance }
+      - { source_labels: [__address__], target_label: __metrics_path__, replacement: "/internal/metrics/$1" }
+      - { target_label: __address__, replacement: "api.katanaid.com:443" }
+  - job_name: katana-host
+    scheme: https
+    authorization: { credentials_file: metrics-token }
+    static_configs: [{ targets: [host] }]
+    relabel_configs: *by_name
