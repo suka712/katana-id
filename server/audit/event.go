@@ -42,6 +42,10 @@ type Event struct {
 	Rule     string // the policy rule that decided, if any
 	Task     string
 	TokenID  string // the token's jti
+	// Trace is the W3C traceparent of a sampled request (TraceParent), or
+	// empty. It links the request's trace to the event's way into the audit
+	// log, and isn't stored with it.
+	Trace string
 }
 
 // MaxField caps each string field of an event, in bytes.

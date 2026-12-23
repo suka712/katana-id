@@ -3,7 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -55,7 +55,7 @@ func (h *Handler) SessionEmail(r *http.Request) (string, bool) {
 	session, err := h.Queries.GetSession(r.Context(), pgtype.UUID{Bytes: token, Valid: true})
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
-			log.Printf("session lookup: %v", err)
+			slog.ErrorContext(r.Context(), "session lookup", "err", err)
 		}
 		return "", false
 	}

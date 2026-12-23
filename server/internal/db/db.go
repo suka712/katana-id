@@ -4,7 +4,7 @@ import (
 	"context"
 	"embed"
 	"errors"
-	"log"
+	"log/slog"
 
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
@@ -24,7 +24,7 @@ func Connect(ctx context.Context, connString string) (*gendb.Queries, *pgxpool.P
 
 	queries := gendb.New(pool)
 
-	log.Print("☁️  DB connected")
+	slog.Info("database pool ready")
 
 	return queries, pool, nil
 }
@@ -44,7 +44,7 @@ func RunMigrations(dbURL string) error {
 		return err
 	}
 
-	log.Print("🌙 Successful migration")
+	slog.Info("migrations done")
 
 	return nil
 }

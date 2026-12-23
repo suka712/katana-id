@@ -3,7 +3,11 @@
 An AI agent acting for a user gets a 5-minute token for each task, and every
 tool it calls checks that token. The token says which agent this is (`act`),
 who it acts for (`sub`), which tool may accept it (`aud`), what it may do
-(`scope`) and for which task (`task_id`). The code is in `server/agenttoken`.
+(`scope`) and for which task (`task_id`). The code is in `server/agenttoken`, and
+every endpoint is in `openapi.yaml`.
+
+`api.katanaid.com` below is the issuer's name; until its DNS points at the
+server, send requests to the production URL listed in `openapi.yaml`.
 
 ## 1. The user grants an agent (signed in)
 
@@ -17,6 +21,10 @@ curl -b session=... -X POST https://api.katanaid.com/v1/grants \
 no new tokens, and the ones it already gave out stop working (section 4). Up to
 20 active grants per user, each 1 to 90 days.
 
+If the agent runs where [SPIFFE](https://spiffe.io) says which program is which,
+add `"workload":"spiffe://acme.com/scheduler"`. Then only that workload can use the
+grant, and the secret is worth nothing to anyone else.
+
 ## 2. The agent trades the grant for a token (RFC 8693)
 
 ```sh
@@ -29,8 +37,22 @@ curl -X POST https://api.katanaid.com/v1/token \
 ```
 
 Scopes and audience must fit inside the grant. Errors use the OAuth shape:
-`{"error":"invalid_scope","error_description":"..."}`. For now the grant
-secret is the agent's only credential; agent keys come later.
+`{"error":"invalid_scope","error_description":"..."}`.
+
+Without a workload, the grant's secret is the agent's only credential: whoever
+holds it can act as that agent. A grant that names one takes the workload's
+JWT-SVID in place of the agent's id, meant for the issuer:
+
+```sh
+SVID=$(spire-agent api fetch jwt -audience https://api.katanaid.com -output json | jq -r '.[0].svids[0].svid')
+#   ... -d actor_token=$SVID -d actor_token_type=urn:ietf:params:oauth:token-type:jwt
+```
+
+The token it gets is the same as any other. The server has to trust the trust
+domain: `SPIFFE_BUNDLES=acme.com=https://spire.acme.com:8443`, with commas between
+several, where each URL serves that domain's bundle. If its keys can't be had, the
+answer is 503 `temporarily_unavailable`, never a token. `scripts/test-spire.sh`
+tries it all with a real SPIRE.
 
 ## 3. The tool checks the token
 
@@ -71,30 +93,36 @@ so it tells a stranger nothing. Agent and user revocations are cutoffs in whole
 seconds: tokens issued at or before that second are refused, later ones work.
 
 Each revocation is recorded in the database, takes effect in Katana's own
-verifier at once, and goes out on the revocation bus (NATS JetStream) to every
-verifier that follows it. A verifier reads every revocation that still matters
-before it takes requests, then applies each new one as it arrives:
+verifiers at once, and goes out to every verifier that follows them. Following
+takes nothing but the public URL:
 
 ```sh
 katana-verifier -issuer https://api.katanaid.com -jwks https://api.katanaid.com/.well-known/jwks.json \
-  -audience calendar -nats nats://bus.internal:4222 -max-stale 30s
+  -audience calendar -revocations https://api.katanaid.com/v1/revocations -max-stale 30s
 ```
 
 ```go
-nc, _ := nats.Connect("nats://bus.internal:4222")
-follower, _ := revbus.Follow(ctx, nc, v, nil) // package server/revbus
-<-follower.Ready()                            // every revocation that still matters is applied
+follower := revbus.FollowFeed(ctx, "https://api.katanaid.com/v1/revocations", v, nil) // package server/revbus
+<-follower.Ready() // every revocation that still matters is applied
 ```
 
-With `-max-stale 30s`, katana-verifier refuses every token (503,
-`revocations_stale`) once it has lost the bus for 30 seconds, rather than accept
-tokens that may have been revoked meanwhile. Without it, it keeps checking with
-what it has. `bench/README.md` has how fast revocations reach a fleet.
+The feed is a stream of server-sent events: every revocation that still matters,
+then each new one as it is made. If the connection breaks, the verifier connects
+again and catches up. The feed is public, like the keys, so it names tokens,
+grants, agents and users only by a hash: a verifier recognises a token it is
+shown, and nobody else learns whom a revocation is about.
+[`openapi.yaml`](openapi.yaml) has the format, for other languages.
 
-A Katana server with no `NATS_URL` runs the bus inside its own process, which is
-enough for one node; several nodes share a NATS cluster. The public API at
-api.katanaid.com is one node, so for now only its own `/v1/verify` hears its
-revocations. A feed over HTTPS for verifiers outside it comes next.
+With `-max-stale 30s`, katana-verifier refuses every token (503,
+`revocations_stale`) once it has been cut off from revocations for 30 seconds,
+rather than accept tokens that may have been revoked meanwhile. Without it, it
+keeps checking with what it has.
+
+Inside Katana's own network, verifiers can follow the bus instead (`-nats`, or
+`revbus.Follow`): NATS JetStream, which also carries the audit log.
+`bench/README.md` has how fast revocations reach a fleet that way. Replicas of the
+Katana server hear each other's through Redis (`REDIS_URL`). A server with neither
+runs the bus inside its own process, which is enough for one node.
 
 ## 5. Deciding what a token may do
 

@@ -1,11 +1,13 @@
 package agenttoken
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // VerifyHandler checks the bearer token in a request's Authorization header,
@@ -26,12 +28,21 @@ func VerifyHandler(v *Verifier, defaultAudience string, opts ...HandlerOption) h
 	for _, opt := range opts {
 		opt(&o)
 	}
-	record := func(r *http.Request, c *Claims, aud, code, rule string) {
-		if o.record != nil {
-			o.record(&Outcome{Request: r, Claims: c, Audience: aud, Code: code, Rule: rule})
-		}
+	stage := o.stage
+	if stage == nil {
+		stage = func(context.Context, string) func(string) { return func(string) {} }
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var start time.Time
+		if o.record != nil {
+			start = time.Now()
+		}
+		var cached bool
+		record := func(r *http.Request, c *Claims, aud, code, rule string) {
+			if o.record != nil {
+				o.record(&Outcome{Request: r, Claims: c, Audience: aud, Code: code, Rule: rule, Cached: cached, Took: time.Since(start)})
+			}
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		token, ok := bearer(r.Header.Get("Authorization"))
 		if !ok {
@@ -53,23 +64,36 @@ func VerifyHandler(v *Verifier, defaultAudience string, opts ...HandlerOption) h
 			record(r, nil, "", "missing_audience", "")
 			return
 		}
-		c, err := v.Verify(token, aud)
+		done := stage(r.Context(), StageCheck)
+		c, hit, err := v.verify(token, aud)
+		cached = hit
 		if err != nil {
 			var e *Error
 			if !errors.As(err, &e) {
 				e = ErrMalformed
 			}
+			done(e.Code)
 			refuse(w, e.Code, e.Message)
 			record(r, nil, aud, e.Code, "")
 			return
 		}
+		done("ok")
 		h := w.Header()
 		h.Set("Content-Type", "application/json")
 		var rule string
 		if o.authorize != nil {
 			var allow bool
 			var err error
+			done := stage(r.Context(), StageDecide)
 			allow, rule, err = o.authorize(r, &c)
+			switch {
+			case err != nil:
+				done("invalid_request")
+			case !allow:
+				done("denied")
+			default:
+				done("ok")
+			}
 			if err != nil {
 				w.WriteHeader(http.StatusBadRequest)
 				b := append([]byte(`{"active":false,"error":"invalid_request","error_description":`), appendString(nil, err.Error())...)
@@ -109,6 +133,7 @@ type Authorizer func(r *http.Request, c *Claims) (allow bool, rule string, err e
 type handlerOptions struct {
 	authorize Authorizer
 	record    func(*Outcome)
+	stage     func(ctx context.Context, name string) (done func(code string))
 }
 
 // Outcome is how VerifyHandler answered one request, for WithRecorder.
@@ -119,8 +144,23 @@ type Outcome struct {
 	// Code is "ok", or the error the client got: an Error code such as
 	// "expired", or "missing_token", "missing_audience", "invalid_request",
 	// "denied".
-	Code string
-	Rule string // the policy rule that decided, if any
+	Code   string
+	Rule   string        // the policy rule that decided, if any
+	Cached bool          // the token had been checked before, so its signature wasn't checked again
+	Took   time.Duration // from the handler starting to its answer written
+}
+
+// The stages of answering a verify request, for WithStages.
+const (
+	StageCheck  = "check"  // the token: signature, times, audience, revocation
+	StageDecide = "decide" // the request, by the authorizer
+)
+
+// WithStages calls begin as each stage of a request starts, and the func it
+// returns when the stage ends, with "ok" or the error code. It is for
+// tracing, and must not block.
+func WithStages(begin func(ctx context.Context, stage string) (done func(code string))) HandlerOption {
+	return func(o *handlerOptions) { o.stage = begin }
 }
 
 // WithRecorder calls record after every answer, for an audit log. It runs

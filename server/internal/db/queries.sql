@@ -65,12 +65,12 @@ WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < NOW() - INTERVAL '1 mi
 SELECT COUNT(*) FROM agent_grants WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > NOW();
 
 -- name: CreateGrant :one
-INSERT INTO agent_grants (user_id, agent_id, scopes, audiences, prefix, secret_hash, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, agent_id, scopes, audiences, prefix, created_at, expires_at;
+INSERT INTO agent_grants (user_id, agent_id, scopes, audiences, prefix, secret_hash, expires_at, workload)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id, agent_id, scopes, audiences, prefix, created_at, expires_at, workload;
 
 -- name: ListGrants :many
-SELECT g.id, g.agent_id, g.scopes, g.audiences, g.prefix, g.created_at, g.expires_at
+SELECT g.id, g.agent_id, g.scopes, g.audiences, g.prefix, g.created_at, g.expires_at, g.workload
 FROM agent_grants g JOIN users u ON u.id = g.user_id
 WHERE u.email = $1 AND g.revoked_at IS NULL AND g.expires_at > NOW()
 ORDER BY g.created_at DESC;
@@ -82,7 +82,7 @@ WHERE g.id = $1 AND u.id = g.user_id AND u.email = $2 AND g.revoked_at IS NULL
 RETURNING g.user_id;
 
 -- name: GetLiveGrant :one
-SELECT id, user_id, agent_id, scopes, audiences, expires_at FROM agent_grants
+SELECT id, user_id, agent_id, scopes, audiences, expires_at, workload FROM agent_grants
 WHERE secret_hash = $1 AND revoked_at IS NULL AND expires_at > NOW();
 
 -- name: CreateRevocation :one
@@ -93,6 +93,6 @@ ON CONFLICT (target) WHERE kind = 'token' DO NOTHING
 RETURNING id;
 
 -- name: RecentRevocations :many
-SELECT id, user_id, kind, target, cutoff FROM agent_revocations
+SELECT id, user_id, kind, target, cutoff, created_at FROM agent_revocations
 WHERE created_at > $1
 ORDER BY created_at;

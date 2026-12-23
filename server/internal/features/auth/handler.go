@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-chi/httprate"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/resend/resend-go/v3"
 	"gitlab.com/nauri/katana-id/server/internal/db/generated"
 	"gitlab.com/nauri/katana-id/server/internal/httputil"
+	"gitlab.com/nauri/katana-id/server/internal/limits"
 )
 
 var emailRegex = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$`)
@@ -36,19 +36,18 @@ type meResponse struct {
 type Handler struct {
 	Queries     *gendb.Queries
 	EmailClient *resend.Client
-	sendLimit   *httprate.RateLimiter
-	verifyLimit *httprate.RateLimiter
+	limits      *limits.Limiter
 }
 
-// NewHandler sets limits per email address, on top of the per-IP ones in main.
-// They stop one inbox being flooded, and a six-digit code being guessed from many IPs.
-func NewHandler(queries *gendb.Queries, email *resend.Client) *Handler {
-	return &Handler{
-		Queries:     queries,
-		EmailClient: email,
-		sendLimit:   httprate.NewRateLimiter(1, time.Minute),
-		verifyLimit: httprate.NewRateLimiter(5, 5*time.Minute),
-	}
+// Limits per email address, on top of the per-IP ones in main. They stop one
+// inbox being flooded, and a six-digit code being guessed from many IPs.
+var (
+	sendLimit   = limits.Limit{Name: "otp-send", Max: 1, Window: time.Minute}
+	verifyLimit = limits.Limit{Name: "otp-verify", Max: 5, Window: 5 * time.Minute}
+)
+
+func NewHandler(queries *gendb.Queries, email *resend.Client, lim *limits.Limiter) *Handler {
+	return &Handler{Queries: queries, EmailClient: email, limits: lim}
 }
 
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
@@ -88,15 +87,11 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
-	cookie, _ := r.Cookie("session")
-	id, _ := uuid.Parse(cookie.Value)
-
-	token := pgtype.UUID{
-		Valid: true,
-		Bytes: id,
+	if cookie, err := r.Cookie("session"); err == nil {
+		if id, err := uuid.Parse(cookie.Value); err == nil {
+			h.Queries.DeleteSessionByToken(r.Context(), pgtype.UUID{Bytes: id, Valid: true})
+		}
 	}
-	ctx := r.Context()
-	h.Queries.DeleteSessionByToken(ctx, token)
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session",
@@ -125,7 +120,7 @@ func (h *Handler) SendOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.sendLimit.OnLimit(w, r, strings.ToLower(req.Email)) {
+	if h.limits.Exceeded(w, r, 1, sendLimit.For(strings.ToLower(req.Email))) {
 		httputil.WriteJSON(w, http.StatusTooManyRequests, httputil.ErrorResponse{Error: "Too many attempts. Please wait and try again."})
 		return
 	}
@@ -175,7 +170,7 @@ func (h *Handler) VerifyOTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.verifyLimit.OnLimit(w, r, strings.ToLower(req.Email)) {
+	if h.limits.Exceeded(w, r, 1, verifyLimit.For(strings.ToLower(req.Email))) {
 		httputil.WriteJSON(w, http.StatusTooManyRequests, httputil.ErrorResponse{Error: "Too many attempts. Please wait and try again."})
 		return
 	}

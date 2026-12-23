@@ -1,11 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="40" height="35" viewBox="13 19 74 64">
   <!-- KatanaID mark — "Soft": wider stance, square corner softened with a true radius, tips left sharp -->
   <defs>
-    <linearGradient id="katana-silver" gradientUnits="userSpaceOnUse" x1="46" y1="46" x2="82" y2="82">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="0.52" stop-color="#d4d4d8"/>
-      <stop offset="1" stop-color="#71717a"/>
+    <linearGradient id="katana-blue" gradientUnits="userSpaceOnUse" x1="50" y1="48" x2="80" y2="82">
+      <stop offset="0" stop-color="#d6f1ff"/>
+      <stop offset="0.14" stop-color="#6cc0f5"/>
+      <stop offset="0.42" stop-color="#1c74dc"/>
+      <stop offset="1" stop-color="#0a2c93"/>
     </linearGradient>
   </defs>
-  <path d="M82 24 Q58 61 18 78 L72 78 A10 10 0 0 0 82 68 Z" fill="url(#katana-silver)"/>
+  <path d="M82 24 Q58 61 18 78 L72 78 A10 10 0 0 0 82 68 Z" fill="url(#katana-blue)"/>
 </svg>

@@ -18,7 +18,7 @@ const pageVariants = {
 const AnimatedRoutes = () => {
   const location = useLocation();
   return (
-    <AnimatePresence mode="wait">
+    <AnimatePresence initial={false} mode="wait">
       <motion.div key={location.pathname} variants={pageVariants} initial="initial" animate="animate" exit="exit">
         <Routes location={location}>
           <Route path="/" element={<LandingPage />} />
@@ -34,7 +34,7 @@ const App = () => {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <Toaster position="top-center" />
+        <Toaster position="top-center" theme="dark" />
         <AnimatedRoutes />
       </AuthProvider>
       <ReactQueryDevtools initialIsOpen={false} />

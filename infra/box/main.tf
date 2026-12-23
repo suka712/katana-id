@@ -1,0 +1,88 @@
+# One Lightsail server for the whole API: $7 a month, with its address and 2 TB
+# of traffic. compose.yaml is what runs on it; deploy.sh puts it there.
+
+resource "aws_lightsail_instance" "box" {
+  name              = "katana"
+  availability_zone = "ap-southeast-1a"
+  blueprint_id      = "ubuntu_24_04"
+  bundle_id         = "micro_3_0" # 1 GB, 2 vCPUs that can't both run flat out all day
+  ip_address_type   = "ipv4"      # over IPv6, Docker would hide who is calling from the rate limits
+  user_data         = file("${path.module}/setup.sh")
+}
+
+# Outlives the box, so DNS never has to change. Free while it is attached.
+resource "aws_lightsail_static_ip" "box" {
+  name = "katana"
+}
+
+resource "aws_lightsail_static_ip_attachment" "box" {
+  static_ip_name = aws_lightsail_static_ip.box.name
+  instance_name  = aws_lightsail_instance.box.name
+
+  lifecycle {
+    replace_triggered_by = [aws_lightsail_instance.box.id] # a new box has the old one's name
+  }
+}
+
+# All that gets in. SSH takes keys only, and is open to all because GitLab's
+# runners have no fixed address.
+resource "aws_lightsail_instance_public_ports" "box" {
+  instance_name = aws_lightsail_instance.box.name
+
+  dynamic "port_info" {
+    for_each = [22, 80, 443]
+    content {
+      protocol  = "tcp"
+      from_port = port_info.value
+      to_port   = port_info.value
+      cidrs     = ["0.0.0.0/0"]
+    }
+  }
+
+  lifecycle {
+    replace_triggered_by = [aws_lightsail_instance.box.id]
+  }
+}
+
+# GitLab CI, deploying from main. It gets in with GitLab's OIDC token, so there
+# are no keys to leak, and may do one thing: ask for a way into this box. There
+# it is root, as whoever decides what code runs always is in effect.
+data "aws_iam_openid_connect_provider" "gitlab" {
+  url = "https://gitlab.com"
+}
+
+resource "aws_iam_role" "ci" {
+  name = "katana-ci-box"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Principal = { Federated = data.aws_iam_openid_connect_provider.gitlab.arn }
+      Condition = {
+        StringEquals = {
+          "gitlab.com:aud" = "https://gitlab.com"
+          "gitlab.com:sub" = "project_path:nauri/katana-id:ref_type:branch:ref:main"
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "ci" {
+  name = "deploy-to-the-box"
+  role = aws_iam_role.ci.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lightsail:GetInstanceAccessDetails"
+      Resource = aws_lightsail_instance.box.arn
+    }]
+  })
+}
+
+output "address" {
+  description = "Where api.katanaid.com has to point (an A record)"
+  value       = aws_lightsail_static_ip.box.ip_address
+}

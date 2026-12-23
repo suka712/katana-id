@@ -69,49 +69,56 @@ func NewVerifier(cfg Config) *Verifier {
 
 // Verify checks a token for use at audience and returns its claims.
 func (v *Verifier) Verify(token, audience string) (Claims, error) {
+	c, _, err := v.verify(token, audience)
+	return c, err
+}
+
+// verify also says whether the token was in the cache.
+func (v *Verifier) verify(token, audience string) (_ Claims, cached bool, _ error) {
 	now := v.now().Unix()
 	if v.cache == nil {
 		c, err := v.check(token, now)
 		if err != nil {
-			return Claims{}, err
+			return Claims{}, false, err
 		}
-		return v.finish(&c, audience)
+		c, err = v.finish(&c, audience)
+		return c, false, err
 	}
 
 	h := maphash.String(v.cache.seed, token)
 	if e := v.cache.get(h, token); e != nil {
 		c := &e.claims
 		if now >= c.ExpiresAt+v.leeway {
-			return Claims{}, ErrExpired
+			return Claims{}, true, ErrExpired
 		}
 		if c.Audience != audience {
-			return Claims{}, ErrAudience
+			return Claims{}, true, ErrAudience
 		}
 		// Revocations since this entry was last checked: look it up again.
 		if epoch := v.rev.epoch.Load(); e.epoch.Load() != epoch {
 			if v.rev.revoked(c) {
-				return Claims{}, ErrRevoked
+				return Claims{}, true, ErrRevoked
 			}
 			e.epoch.Store(epoch)
 		}
-		return *c, nil
+		return *c, true, nil
 	}
 
 	epoch := v.rev.epoch.Load() // before the revocation check, so a revoke racing it forces a recheck
 	c, err := v.check(token, now)
 	if err != nil {
-		return Claims{}, err
+		return Claims{}, false, err
 	}
 	if v.rev.revoked(&c) {
-		return Claims{}, ErrRevoked
+		return Claims{}, false, ErrRevoked
 	}
 	e := &entry{token: token, claims: c}
 	e.epoch.Store(epoch)
 	v.cache.put(h, e, now)
 	if c.Audience != audience {
-		return Claims{}, ErrAudience
+		return Claims{}, false, ErrAudience
 	}
-	return c, nil
+	return c, false, nil
 }
 
 func (v *Verifier) finish(c *Claims, audience string) (Claims, error) {

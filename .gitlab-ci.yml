@@ -1,9 +1,9 @@
-# Checks everything; on main, builds the server image and deploys it. infra/README.md has the setup.
+# Checks everything; on main, builds the server image. Deploying it waits for someone to press play.
+# infra/README.md has the setup; scripts/ci-local.sh runs the checks on your machine.
 #
-# The checks run on our own runner (tag ksx, a home server: see "CI runner"
-# in infra/README.md), which takes only jobs tagged for it. Building the
-# image and deploying stay on GitLab's runners: the deploy job's AWS token
-# never reaches a machine of ours.
+# The checks run on our own runner (tag ksx, a home server), which takes only jobs
+# with its tag. Building the image and deploying don't have the tag, so the deploy
+# job's AWS token never reaches it.
 stages: [check, image, deploy]
 
 # A runner failing before the script runs (an image pull refused for rate
@@ -19,6 +19,7 @@ server:
   image: golang:1.27
   services:
     - postgres:17
+    - redis:8-alpine
     - name: clickhouse/clickhouse-server:26.11
       alias: clickhouse
   variables:
@@ -26,6 +27,7 @@ server:
     POSTGRES_DB: test
     POSTGRES_HOST_AUTH_METHOD: trust
     TEST_DB_URL: postgres://postgres@postgres:5432/test?sslmode=disable
+    TEST_REDIS_URL: redis://redis:6379/0
     # A throwaway ClickHouse for the audit pipeline's tests.
     CLICKHOUSE_DB: katana_test
     CLICKHOUSE_USER: katana
@@ -39,6 +41,7 @@ server:
   script:
     - cd server
     - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+    - go mod tidy -diff
     - go vet ./...
     - for i in $(seq 60); do curl -sf http://clickhouse:8123/ping >/dev/null && break; sleep 1; done
     - go test ./...
@@ -85,6 +88,39 @@ policy:
     - go vet ./...
     - go test . -args -policies 2000
 
+# The alert rules fire when they should, and only then.
+alerts:
+  stage: check
+  tags: [ksx]
+  image:
+    name: prom/prometheus:v3.9.0
+    entrypoint: [""]
+  rules:
+    - changes: [ops/prometheus/**/*, .gitlab-ci.yml]
+  script:
+    - cd ops/prometheus
+    - promtool check config prometheus.yml
+    - promtool test rules alerts_test.yml
+
+# The Terraform is well formed and asks for the right things. Needs no AWS account.
+terraform:
+  stage: check
+  tags: [ksx]
+  image:
+    name: hashicorp/terraform:1.17.3
+    entrypoint: [""]
+  rules:
+    - changes: [infra/**/*, .gitlab-ci.yml]
+  script:
+    - cd infra
+    - terraform fmt -check -recursive -diff
+    - |
+      for d in box ecs/foundation ecs/service; do
+        terraform -chdir=$d init -backend=false -input=false -lockfile=readonly
+        terraform -chdir=$d validate
+        terraform -chdir=$d test
+      done
+
 client:
   stage: check
   tags: [ksx]
@@ -115,8 +151,7 @@ server-image:
   services: [docker:28-dind]
   variables:
     IMAGE: $CI_REGISTRY_IMAGE/server:$CI_COMMIT_SHA
-  # Only when the server could have changed: a deploy restarts it, which
-  # rotates its signing keys and ends every live agent token.
+  # Only when what a deploy runs could have changed.
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: [server/**/*, infra/**/*, .gitlab-ci.yml]
@@ -125,33 +160,34 @@ server-image:
     - docker build -t "$IMAGE" server
     - docker push "$IMAGE"
 
-# Deploys each main commit once its image is built. AWS trusts this job through
-# GitLab's OIDC token, for this project's main branch only (role
-# katana-ci-deploy: read the two /katana secrets, deploy to Lightsail): no AWS
-# keys are stored in GitLab. Lightsail keeps the old version serving until the
-# new one passes its health check, so a bad build fails here without an outage.
+# Deploys a main commit to the box (infra/box) once its image is built and
+# someone starts the job. AWS trusts this job through GitLab's OIDC token, for
+# this project's main branch only: no AWS or SSH keys are stored in GitLab. The
+# replicas change one at a time, so a bad build fails here without an outage.
 deploy:
   stage: deploy
-  image:
-    name: public.ecr.aws/aws-cli/aws-cli:2.44.3
-    entrypoint: [""]
+  image: alpine:3.24
   needs: [server-image]
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: [server/**/*, infra/**/*, .gitlab-ci.yml]
+      when: manual
+      allow_failure: true # a waiting deploy doesn't hold the pipeline
   # One deploy at a time, oldest first, so a slow one can't land after a newer one.
   resource_group: production
   environment:
     name: production
-    url: https://katana-api.7ybs29zvz0w6c.ap-southeast-1.cs.amazonlightsail.com
+    url: https://api.katanaid.com
   id_tokens:
     AWS_ID_TOKEN:
       aud: https://gitlab.com
   variables:
     AWS_REGION: ap-southeast-1
-    AWS_ROLE_ARN: arn:aws:iam::387219500825:role/katana-ci-deploy
+    AWS_ROLE_ARN: arn:aws:iam::387219500825:role/katana-ci-box
     AWS_ROLE_SESSION_NAME: gitlab-$CI_PIPELINE_ID
     AWS_WEB_IDENTITY_TOKEN_FILE: /tmp/aws-web-identity-token
+  before_script:
+    - apk add --no-cache bash aws-cli openssh-client python3
   script:
     - printf '%s' "$AWS_ID_TOKEN" > "$AWS_WEB_IDENTITY_TOKEN_FILE"
-    - bash infra/deploy.sh "$CI_COMMIT_SHA"
+    - infra/box/deploy.sh "$CI_COMMIT_SHA"

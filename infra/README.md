@@ -1,76 +1,155 @@
-# Backend on AWS
+# KatanaID on AWS
 
-One Lightsail container (`katana-api`, Singapore) runs the image that GitLab CI builds from `main`. The database is on Neon. Lightsail provides HTTPS. Keep the scale at 1: rate limits are counted in memory.
+The API runs on one Lightsail server in Singapore, for **$7 a month**. The
+database is on Neon and isn't managed here, so no `terraform destroy` can reach
+it.
 
-## One-time setup
+> **Not applied yet.** What serves today is an older version in one Lightsail
+> container, also $7. [Moving over](#moving-over) has the steps.
 
-**Step 2 starts billing** (nano, about $7 a month until the service is deleted).
-
-```bash
-export AWS_REGION=ap-southeast-1
-
-# 1. Secrets. Reads each value without showing it or saving it in shell history.
-for k in DB_URL RESEND_API_KEY; do
-  read -rs "v?$k: " && echo
-  aws ssm put-parameter --name "/katana/$k" --type SecureString --overwrite --value "$v"; unset v
-done
-
-# 2. The service
-aws lightsail create-container-service --service-name katana-api --power nano --scale 1
-
-# 3. The certificate. Prints a CNAME to add at the DNS host; it must stay there for renewals.
-aws lightsail create-certificate --certificate-name api-katanaid-com --domain-name api.katanaid.com
-aws lightsail get-certificates --certificate-name api-katanaid-com --include-certificate-details \
-  --query 'certificates[0].certificateDetail.domainValidationRecords[].resourceRecord'
-
-# 4. First deploy
-infra/deploy.sh
-
-# 5. Once the certificate is ISSUED, attach it and point api.katanaid.com (CNAME) at the service's host name
-aws lightsail update-container-service --service-name katana-api \
-  --public-domain-names '{"api-katanaid-com":["api.katanaid.com"]}'
+```
+        api.katanaid.com
+               │ https
+  ┌────────────┴────────────┐
+  │          nginx          │   gets and renews its own certificate
+  │   ┌────────┼────────┐   │
+  │ server   server   server│   three replicas
+  │   └────────┼────────┘   │
+  │          Redis          │   rate limits, revocations
+  └────────────┬────────────┘
+             Neon
 ```
 
-`DB_URL` must be Neon's **direct** connection string (no `-pooler` in the host), because migrations hold a session lock. Remove `channel_binding=require` from it: the migration driver rejects it. Keep `sslmode=require`.
+| In [`box/`](box) | What |
+|---|---|
+| `main.tf` | The server, its address, its firewall, and the pipeline's way in |
+| `setup.sh` | Runs once on a new server: Docker, security updates, two secrets |
+| `compose.yaml`, `nginx.conf` | What runs on it |
+| `deploy.sh` | Puts a commit on it; `roll.sh` is the half that runs there |
+
+A replica can crash or be replaced without a failed request, and so can Redis
+([`ops/README.md`](../ops/README.md#replicas)). **The server itself is the weak
+point:** if it goes down, so does the API until it is back, and there is no second
+one to add under load. [`ecs/`](ecs) is the version without that problem, for
+about $70 a month.
 
 ## Deploying
 
-Merging to `main` deploys: the pipeline builds the image (`server-image`), then the `deploy` job runs `infra/deploy.sh` for that commit. Deploys run one at a time, oldest first. Lightsail keeps the old version serving until the new one passes `/health`, so a bad build fails the job instead of taking the site down.
+Merging to `main` builds the image. Deploying it is a decision: start the
+pipeline's `deploy` job. Or, signed in to AWS (`aws login`):
 
-The job gets into AWS with GitLab's OIDC token, no stored keys. The role `katana-ci-deploy` trusts only this project's `main` branch and may only read `/katana/DB_URL` and `/katana/RESEND_API_KEY` and deploy Lightsail containers in `ap-southeast-1`. Anyone who can merge to `main` can therefore deploy.
+```bash
+infra/box/deploy.sh <full commit SHA>     # an older one rolls back
+```
 
-To redeploy or roll back by hand (signed in to AWS), pass a commit: `infra/deploy.sh <sha>`. Migrations run at start-up and are not rolled back.
+Each replica in turn is taken out of nginx, replaced, and put back once it passes
+`/health`. If one never does, those already changed go back to the last version
+and the deploy fails. Migrations run at start-up and are not rolled back.
+
+Until CI has minutes again, someone has to build the image:
+
+```bash
+SHA=$(git rev-parse origin/main); IMAGE=registry.gitlab.com/nauri/katana-id/server:$SHA
+DIR=$(mktemp -d) && git archive $SHA server | tar -x -C $DIR && docker build --platform linux/amd64 -t $IMAGE $DIR/server
+docker push $IMAGE     # after: docker login registry.gitlab.com
+```
+
+A deploy that changes nginx's or Redis's version, or `compose.yaml`'s settings for
+them, restarts that one: about a second offline for nginx, nothing for Redis.
 
 ## CI runner
 
-The checks (`server`, `bench`, `policy`, `client`) run on a runner of our own, on ksx, a home server on the tailnet; GitLab's free minutes ran out in December 2026. Building the image and deploying stay on GitLab's runners, so the deploy job's AWS token never reaches ksx. While GitLab's minutes are used up, those two can't run: deploy by hand (build and push the image, then `infra/deploy.sh <sha>`).
+The checks run on ksx, a home server of ours: GitLab's free minutes ran out in
+December 2026. It is a runner for the whole `nauri` group and takes only jobs tagged
+`ksx`. Building the image and deploying don't have the tag, so the deploy job's AWS
+token never reaches it.
 
-The runner takes only jobs tagged `ksx`, runs them in unprivileged Docker containers, and only for this project. It polls GitLab over HTTPS: ksx needs no open port. To set it up on ksx (Debian, Docker installed, signed in as a sudoer):
+Jobs run in unprivileged containers, two at a time. They can reach the internet and
+their own test databases, but not the machine itself or its network. The runner
+asks GitLab for work, so ksx needs no open port. If checks sit at "pending", see
+whether ksx is on: `sudo gitlab-runner verify` there says if it is connected.
 
-1. In GitLab, *nauri/katana-id → Settings → CI/CD → Runners → New project runner*: tag `ksx`, leave *Run untagged jobs* off, and copy the `glrt-` token it shows (once).
-2. On ksx:
+## Moving over
 
-   ```bash
-   curl -L https://packages.gitlab.com/install/repositories/runner/gitlab-runner/script.deb.sh | sudo bash
-   sudo apt-get install -y gitlab-runner
-   read -rs RUNNER_TOKEN   # paste the token: it stays out of the shell history
-   sudo gitlab-runner register --non-interactive --url https://gitlab.com --token "$RUNNER_TOKEN" \
-     --executor docker --docker-image alpine:3.22 --docker-pull-policy if-not-present --description ksx
-   sudo sed -i 's/^concurrent = .*/concurrent = 2/' /etc/gitlab-runner/config.toml
-   sudo gitlab-runner verify
-   ```
-
-`if-not-present` keeps images (Go, Node, Postgres, ClickHouse) between jobs instead of pulling them each time, which also stays under Docker Hub's pull limits. `concurrent = 2` runs two jobs at once; lower it to 1 if ClickHouse and the Go tests crowd the machine. `docker system prune` now and then reclaims disk.
-
-## Check after the first deploy
-
-`TRUSTED_PROXIES` is assumed to be 1. Confirm it before launch:
-
-1. Send four requests to `/v1/normalize/datetime`, each with a different made-up `X-Forwarded-For`. The fourth must be a 429. If not, the value is too high.
-2. Try from another network, such as a phone on mobile data. It must get its own three tries. If not, the value is too low.
-
-## Removing it
+Signed in to AWS as an administrator, with Terraform 1.11 or later.
 
 ```bash
-aws lightsail delete-container-service --service-name katana-api   # stops billing
+# 1. Where Terraform keeps its state
+export AWS_REGION=ap-southeast-1
+aws s3 mb s3://katana-terraform-387219500825
+aws s3api put-bucket-versioning --bucket katana-terraform-387219500825 --versioning-configuration Status=Enabled
+
+# 2. The server. Billing starts here. It prints the address.
+cd infra/box && terraform init && terraform apply
 ```
+
+3. At the DNS host, add an **A record** for `api.katanaid.com` with that address.
+   nginx needs it to get the certificate. No AAAA record: the server has no IPv6.
+
+```bash
+# 4. The API, once DNS answers and the server has had a few minutes to set up
+infra/box/deploy.sh --secrets
+infra/box/deploy.sh "$(git rev-parse origin/main)"
+curl https://api.katanaid.com/health     # the certificate can take a minute
+```
+
+5. Build the site with `VITE_API_URL=https://api.katanaid.com`.
+6. When nothing calls the old container any more, remove it, which ends its $7:
+   `aws lightsail delete-container-service --service-name katana-api`. Its role
+   `katana-ci-deploy` in IAM can go too.
+
+Both can run at once on the same database. But each has its own signing keys, so
+it refuses the other's tokens and doesn't hear its revocations: move the site and
+the agents together.
+
+**After the first deploy**, check that rate limits see who is calling. Send four
+requests to `/v1/normalize/datetime`, each with a different made-up
+`X-Forwarded-For`: the fourth must be a 429. From another network, the first must
+not be.
+
+**Until then**, the old script still deploys to the container:
+`git show 1c8a7c9:infra/deploy.sh > deploy.sh && bash deploy.sh <full commit SHA>`.
+
+## Secrets
+
+| | Where from | To change it |
+|---|---|---|
+| `DB_URL`, `RESEND_API_KEY` | SSM Parameter Store, under `/katana/`. A person puts them there. | Set it as below, then `deploy.sh --secrets` and deploy |
+| `SIGNING_SECRET`, `REDIS_PASSWORD` | Made on the server when it is set up. They never leave it. | Make a new server |
+
+```bash
+read -rs "v?DB_URL: " && aws ssm put-parameter --name /katana/DB_URL --type SecureString --overwrite --value "$v"; unset v
+```
+
+None is in Terraform's state. On the server they are in `/etc/katana`, for root
+only. `DB_URL` must be Neon's **direct** connection string (no `-pooler` in the
+host), because migrations hold a session lock. Remove `channel_binding=require`
+from it: the migration driver rejects it. Keep `sslmode=require`.
+
+SSH uses keys Lightsail hands out for a few minutes to whoever AWS lets ask. The
+pipeline may ask, from `main` only, and nothing else. Whoever gets in is root.
+
+## Looking after it
+
+- **Security updates** install themselves. One that needs a restart gets it at 3 in
+  the morning, Vietnam time: about a minute offline.
+- **A broken server** is replaced, not repaired. It keeps its address:
+  `terraform apply -replace=aws_lightsail_instance.box`, then step 4. Live tokens
+  end; agents ask for new ones.
+- **Logs:** `docker compose logs` in `/opt/katana`. The Lightsail console has a
+  terminal.
+- **Nobody is told when it goes down.** An uptime check on
+  `https://api.katanaid.com/health` is still to be set up.
+
+## Checked, and not
+
+[`scripts/test-box.sh`](../scripts/test-box.sh) rehearses all of it on one machine,
+with a pretend AWS: a bare Ubuntu runs `setup.sh`, and `deploy.sh` puts the API on
+it over SSH with a certificate from Let's Encrypt's test server. Then it deploys a
+good build and one that doesn't start, under load. On a Mac (Dec 22, 2026), all
+894,250 requests were answered: 507,400 checks of a token from before the deploy,
+and 386,850 POSTs that nginx may not repeat.
+
+Nothing here has met AWS yet: no `plan` against the account, and no speed measured
+on a server this small. At 1,000 checks a second on a Mac, the three replicas,
+nginx and Redis peaked at 201 MiB together, of the server's 1 GB.

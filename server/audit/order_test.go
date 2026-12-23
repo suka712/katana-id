@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -17,8 +18,9 @@ type fakeMsg struct {
 func (m fakeMsg) Metadata() (*jetstream.MsgMetadata, error) {
 	return &jetstream.MsgMetadata{Sequence: jetstream.SequencePair{Stream: m.seq}}, nil
 }
-func (m fakeMsg) Data() []byte    { return m.data }
-func (m fakeMsg) Subject() string { return "katana.audit.test" }
+func (m fakeMsg) Data() []byte         { return m.data }
+func (m fakeMsg) Subject() string      { return "katana.audit.test" }
+func (m fakeMsg) Headers() nats.Header { return nil }
 
 // TestDeliveriesInAnyOrder: the stream may deliver batches out of order and
 // more than once. Only a batch that was stored may be acknowledged without

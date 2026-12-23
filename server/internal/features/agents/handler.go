@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -22,6 +22,7 @@ import (
 	"gitlab.com/nauri/katana-id/server/agenttoken"
 	gendb "gitlab.com/nauri/katana-id/server/internal/db/generated"
 	"gitlab.com/nauri/katana-id/server/internal/httputil"
+	"gitlab.com/nauri/katana-id/server/internal/workload"
 )
 
 const (
@@ -42,10 +43,16 @@ type Handler struct {
 	sessionEmail func(*http.Request) (string, bool)
 	issuer       *agenttoken.Issuer
 	verifier     *agenttoken.Verifier
-	bus          Bus
+	// Buses take each revocation to the other verifiers.
+	Buses []Bus
+	// Workloads checks the workloads that grants name. Nil: grants can't name any.
+	Workloads *workload.Verifier
+	// Revoked, if set, hears of each revocation made here. It must not block.
+	Revoked func(agenttoken.Revocation)
 }
 
-// Bus carries revocations to every verifier: a revbus.Publisher.
+// Bus carries revocations to other verifiers: a revbus.Publisher, or a
+// revbus.Redis for the server's other replicas.
 type Bus interface {
 	// Publish sends one and waits until the bus has stored it.
 	Publish(context.Context, agenttoken.Revocation) error
@@ -54,10 +61,9 @@ type Bus interface {
 }
 
 // NewHandler serves grants and tokens. The verifier is the server's own, used
-// by the HTTP verify endpoint; revocations take effect in it at once, and the
-// bus takes them to every other verifier.
-func NewHandler(pool *pgxpool.Pool, sessionEmail func(*http.Request) (string, bool), issuer *agenttoken.Issuer, verifier *agenttoken.Verifier, bus Bus) *Handler {
-	return &Handler{pool: pool, queries: gendb.New(pool), sessionEmail: sessionEmail, issuer: issuer, verifier: verifier, bus: bus}
+// by the HTTP verify endpoint; revocations made here take effect in it at once.
+func NewHandler(pool *pgxpool.Pool, sessionEmail func(*http.Request) (string, bool), issuer *agenttoken.Issuer, verifier *agenttoken.Verifier) *Handler {
+	return &Handler{pool: pool, queries: gendb.New(pool), sessionEmail: sessionEmail, issuer: issuer, verifier: verifier}
 }
 
 // GrantRoutes needs a signed-in session: an agent token can't make grants.
@@ -68,16 +74,22 @@ func (h *Handler) GrantRoutes(r chi.Router) {
 }
 
 // Exchange is the RFC 8693 token endpoint, backed by the stored grants.
-func (h *Handler) Exchange() http.Handler { return agenttoken.ExchangeHandler(h.issuer, h) }
+func (h *Handler) Exchange(opts ...agenttoken.ExchangeOption) http.Handler {
+	check := func(ctx context.Context, jwt string) (string, error) { return h.Workloads.Check(ctx, jwt) }
+	return agenttoken.ExchangeHandler(h.issuer, h, append(opts, agenttoken.WithWorkloads(check))...)
+}
 
 // Verify is the HTTP verify endpoint.
-func (h *Handler) Verify() http.Handler { return agenttoken.VerifyHandler(h.verifier, "") }
+func (h *Handler) Verify(opts ...agenttoken.HandlerOption) http.Handler {
+	return agenttoken.VerifyHandler(h.verifier, "", opts...)
+}
 
 type grantBody struct {
 	ID        string    `json:"id"`
 	AgentID   string    `json:"agent_id"`
 	Scopes    []string  `json:"scopes"`
 	Audiences []string  `json:"audiences"`
+	Workload  string    `json:"workload,omitempty"`
 	Prefix    string    `json:"prefix"`
 	CreatedAt time.Time `json:"created_at"`
 	ExpiresAt time.Time `json:"expires_at"`
@@ -93,7 +105,7 @@ func (h *Handler) signedIn(next func(http.ResponseWriter, *http.Request, string)
 			p = httputil.NewProblem(http.StatusUnauthorized, "unauthorized", "Sign in to manage agent grants.")
 		}
 		if p != nil {
-			p.Write(w, httputil.NewRequestID())
+			p.Write(w, httputil.RequestID(r))
 		}
 	}
 }
@@ -104,6 +116,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, email string) *
 		Scopes    []string `json:"scopes"`
 		Audiences []string `json:"audiences"`
 		Days      int      `json:"days"`
+		Workload  string   `json:"workload"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
 	dec.DisallowUnknownFields()
@@ -132,6 +145,12 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, email string) *
 		return invalid(fmt.Sprintf("days is 1 to %d.", maxDays))
 	}
 
+	if body.Workload != "" {
+		if err := h.Workloads.Accepts(body.Workload); err != nil {
+			return invalid("workload: " + err.Error() + ".")
+		}
+	}
+
 	secret := agenttoken.NewGrantSecret()
 	row, err := h.insert(r.Context(), email, gendb.CreateGrantParams{
 		AgentID:    body.AgentID,
@@ -140,18 +159,19 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request, email string) *
 		Prefix:     secret[:shownChars],
 		SecretHash: hash(secret),
 		ExpiresAt:  pgtype.Timestamptz{Time: time.Now().Add(time.Duration(days) * 24 * time.Hour), Valid: true},
+		Workload:   body.Workload,
 	})
 	if errors.Is(err, errTooMany) {
 		return httputil.NewProblem(http.StatusConflict, "grant_limit_reached", fmt.Sprintf("You can have %d active grants. Revoke one first.", maxActiveGrants))
 	}
 	if err != nil {
-		return internal(err)
+		return internal(r.Context(), err)
 	}
 	httputil.WriteJSON(w, http.StatusCreated, struct {
 		grantBody
 		Secret string `json:"secret"`
 	}{
-		grantBody: grantBody{ID: uuidString(row.ID), AgentID: row.AgentID, Scopes: row.Scopes, Audiences: row.Audiences, Prefix: row.Prefix, CreatedAt: row.CreatedAt.Time.UTC(), ExpiresAt: row.ExpiresAt.Time.UTC()},
+		grantBody: grantBody{ID: uuidString(row.ID), AgentID: row.AgentID, Scopes: row.Scopes, Audiences: row.Audiences, Workload: row.Workload, Prefix: row.Prefix, CreatedAt: row.CreatedAt.Time.UTC(), ExpiresAt: row.ExpiresAt.Time.UTC()},
 		Secret:    secret,
 	})
 	return nil
@@ -182,11 +202,11 @@ func (h *Handler) insert(ctx context.Context, email string, p gendb.CreateGrantP
 func (h *Handler) list(w http.ResponseWriter, r *http.Request, email string) *httputil.Problem {
 	rows, err := h.queries.ListGrants(r.Context(), email)
 	if err != nil {
-		return internal(err)
+		return internal(r.Context(), err)
 	}
 	grants := make([]grantBody, len(rows))
 	for i, g := range rows {
-		grants[i] = grantBody{ID: uuidString(g.ID), AgentID: g.AgentID, Scopes: g.Scopes, Audiences: g.Audiences, Prefix: g.Prefix, CreatedAt: g.CreatedAt.Time.UTC(), ExpiresAt: g.ExpiresAt.Time.UTC()}
+		grants[i] = grantBody{ID: uuidString(g.ID), AgentID: g.AgentID, Scopes: g.Scopes, Audiences: g.Audiences, Workload: g.Workload, Prefix: g.Prefix, CreatedAt: g.CreatedAt.Time.UTC(), ExpiresAt: g.ExpiresAt.Time.UTC()}
 	}
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"grants": grants})
 	return nil
@@ -200,23 +220,16 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request, email string) *
 	if err != nil {
 		return missing
 	}
-	rev := agenttoken.Revocation{Kind: agenttoken.RevokeGrant, Grant: id.String(), At: time.Now().Unix()}
-	err = pgx.BeginFunc(r.Context(), h.pool, func(tx pgx.Tx) error {
-		q := h.queries.WithTx(tx)
+	err = h.revokeNow(r.Context(), func(q *gendb.Queries) (pgtype.UUID, agenttoken.Revocation, error) {
 		user, err := q.RevokeGrant(r.Context(), gendb.RevokeGrantParams{ID: pgtype.UUID{Bytes: id, Valid: true}, Email: email})
-		if err != nil {
-			return err
-		}
-		rev, _, err = record(r.Context(), q, user, rev)
-		return err
+		return user, agenttoken.Revocation{Kind: agenttoken.RevokeGrant, Grant: id.String(), At: time.Now().Unix()}, err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return missing
 	}
 	if err != nil {
-		return internal(err)
+		return internal(r.Context(), err)
 	}
-	h.push(rev)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -241,6 +254,7 @@ func (h *Handler) LookupGrant(ctx context.Context, secret string) (agenttoken.Gr
 		Scopes:    row.Scopes,
 		Audiences: row.Audiences,
 		ExpiresAt: row.ExpiresAt.Time,
+		Workload:  row.Workload,
 	}, nil
 }
 
@@ -289,7 +303,7 @@ func invalid(detail string) *httputil.Problem {
 	return httputil.NewProblem(http.StatusBadRequest, "invalid_request", detail)
 }
 
-func internal(err error) *httputil.Problem {
-	log.Printf("agents: %v", err)
+func internal(ctx context.Context, err error) *httputil.Problem {
+	slog.ErrorContext(ctx, "agents", "err", err)
 	return httputil.NewProblem(http.StatusInternalServerError, "internal", "Something went wrong.")
 }

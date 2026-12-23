@@ -3,7 +3,7 @@ package audit
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"math/rand/v2"
 	"runtime"
 	"strconv"
@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
@@ -46,7 +47,7 @@ type Stats struct {
 // Emitter publishes events to the audit stream. Emit never blocks on the
 // network; it is safe for concurrent use.
 type Emitter struct {
-	send    func(ctx context.Context, subject string, data []byte, id string) error
+	send    sendFunc
 	o       EmitterOptions
 	subject string
 	hdr     int
@@ -63,6 +64,9 @@ type Emitter struct {
 	closeOne sync.Once
 }
 
+// sendFunc puts one batch on the stream. traces go in its header.
+type sendFunc func(ctx context.Context, subject string, data []byte, id string, traces []string) error
+
 // A shard is one buffer and its lock. Emit picks one at random, so cores
 // rarely meet on the same lock, and each numbers its own events: shard i of
 // n gives out i+1, i+1+n, i+1+2n, ..., unique across the emitter without a
@@ -78,6 +82,8 @@ type buffer struct {
 	b     []byte
 	count uint32
 	base  int64
+	// traces are the batch's sampled events, up to maxTraces.
+	traces []traced
 }
 
 // NewEmitter creates the stream if needed and starts publishing.
@@ -105,13 +111,17 @@ func NewEmitter(ctx context.Context, js jetstream.JetStream, o EmitterOptions, s
 	if err := EnsureStream(ctx, js, so); err != nil {
 		return nil, err
 	}
-	return newEmitter(o, func(ctx context.Context, subject string, data []byte, id string) error {
-		_, err := js.Publish(ctx, subject, data, jetstream.WithMsgID(id))
+	return newEmitter(o, func(ctx context.Context, subject string, data []byte, id string, traces []string) error {
+		msg := &nats.Msg{Subject: subject, Data: data}
+		if len(traces) > 0 {
+			msg.Header = nats.Header{traceHeader: traces}
+		}
+		_, err := js.PublishMsg(ctx, msg, jetstream.WithMsgID(id))
 		return err
 	}), nil
 }
 
-func newEmitter(o EmitterOptions, send func(ctx context.Context, subject string, data []byte, id string) error) *Emitter {
+func newEmitter(o EmitterOptions, send sendFunc) *Emitter {
 	o.Node += "-" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	e := &Emitter{
 		send: send, o: o, subject: "katana.audit." + o.Node, hdr: headerLen(o.Node),
@@ -142,10 +152,13 @@ func (em *Emitter) Emit(e Event) {
 	if s.buf == nil {
 		s.buf = em.pool.Get().(*buffer)
 		s.buf.b = s.buf.b[:em.hdr]
-		s.buf.count, s.buf.base = 0, micros
+		s.buf.count, s.buf.base, s.buf.traces = 0, micros, s.buf.traces[:0]
 	}
 	s.buf.b = appendEvent(s.buf.b, seq, micros, s.buf.base, &e)
 	s.buf.count++
+	if e.Trace != "" && len(s.buf.traces) < maxTraces {
+		s.buf.traces = append(s.buf.traces, traced{e.Trace, t})
+	}
 	var full *buffer
 	if len(s.buf.b) >= em.o.BatchBytes {
 		full, s.buf = s.buf, nil
@@ -247,35 +260,38 @@ func (em *Emitter) publishLoop() {
 
 func (em *Emitter) publish(b *buffer) {
 	putHeader(b.b, em.o.Node, b.count, b.base)
-	em.deliver(b, em.o.Node+"-"+strconv.FormatUint(em.batchNo.Add(1), 10))
+	id := em.o.Node + "-" + strconv.FormatUint(em.batchNo.Add(1), 10)
+	spans, parents := startPublish(b.traces, id, b.count)
+	endPublish(spans, em.deliver(b, id, parents))
 	em.pool.Put(b)
 }
 
 // deliver publishes one batch until the stream has stored it. Once Close is
-// called it gives up after a few tries and counts the batch as dropped.
-func (em *Emitter) deliver(b *buffer, id string) {
+// called it gives up after a few tries, counts the batch as dropped and
+// returns why.
+func (em *Emitter) deliver(b *buffer, id string, traces []string) error {
 	wait := 20 * time.Millisecond
 	for attempt := 1; ; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		err := em.send(ctx, em.subject, b.b, id)
+		err := em.send(ctx, em.subject, b.b, id, traces)
 		cancel()
 		if err == nil {
 			em.published.Add(uint64(b.count))
 			em.batches.Add(1)
-			return
+			return nil
 		}
 		em.retries.Add(1)
 		select {
 		case <-em.stop:
 			if attempt >= 3 {
-				log.Printf("audit: dropped %d events: %v", b.count, err)
+				slog.Error("audit: dropped a batch", "events", b.count, "err", err)
 				em.dropped.Add(uint64(b.count))
-				return
+				return err
 			}
 		default:
 		}
 		if attempt == 1 || attempt%50 == 0 {
-			log.Printf("audit: publish failed (attempt %d), retrying: %v", attempt, err)
+			slog.Warn("audit: publish failed, retrying", "attempt", attempt, "err", err)
 		}
 		time.Sleep(wait)
 		wait = min(wait*2, 2*time.Second)
