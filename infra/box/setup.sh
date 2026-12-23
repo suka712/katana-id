@@ -3,7 +3,7 @@
 # makes a new box: nothing on one is worth keeping.
 set -eu
 
-# 1 GB of memory is enough, but not by much while a deploy unpacks images.
+# The box has little memory (main.tf), and a deploy needs more while it unpacks images.
 fallocate -l 1G /swapfile
 chmod 600 /swapfile
 mkswap /swapfile

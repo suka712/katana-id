@@ -1,6 +1,6 @@
 # KatanaID on AWS
 
-The API runs on one Lightsail server in Singapore, for **$7 a month**. The
+The API runs on one Lightsail server in Singapore, for **$5 a month**. The
 database is on Neon and isn't managed here, so no `terraform destroy` can reach
 it.
 
