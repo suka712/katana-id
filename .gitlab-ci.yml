@@ -1,9 +1,8 @@
 # Checks everything; on main, builds the server image. Deploying it waits for someone to press play.
 # infra/README.md has the setup; scripts/ci-local.sh runs the checks on your machine.
 #
-# The checks run on our own runner (tag ksx, a home server), which takes only jobs
-# with its tag. Building the image and deploying don't have the tag, so the deploy
-# job's AWS token never reaches it.
+# Everything runs on our own runners on ksx, a home server: `ksx` takes the checks of
+# any branch, `ksx-deploy` only jobs from main (building the image and deploying).
 stages: [check, image, deploy]
 
 # A runner failing before the script runs (an image pull refused for rate
@@ -147,6 +146,7 @@ client-lint:
 
 server-image:
   stage: image
+  tags: [ksx-deploy]
   image: docker:28
   services: [docker:28-dind]
   variables:
@@ -166,6 +166,7 @@ server-image:
 # replicas change one at a time, so a bad build fails here without an outage.
 deploy:
   stage: deploy
+  tags: [ksx-deploy]
   image: alpine:3.24
   needs: [server-image]
   rules:
