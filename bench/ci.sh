@@ -27,4 +27,6 @@ if git worktree add -q --detach "$BASEDIR" "$BASE" 2>/dev/null && [ -d "$BASEDIR
 else
   echo "the base has no agenttoken package yet: nothing to compare"
 fi
-go run ./cmd/katana-bench compare -threshold 10 ../bench/ci/old.txt ../bench/ci/new.txt
+# Built first: `go run` would turn exit 3 (a warning in CI) into exit 1 (a failure).
+go build -o "$(dirname "$BASEDIR")/katana-bench" ./cmd/katana-bench
+"$(dirname "$BASEDIR")/katana-bench" compare -threshold 10 ../bench/ci/old.txt ../bench/ci/new.txt

@@ -57,6 +57,18 @@ docker push $IMAGE     # after: docker login registry.gitlab.com
 A deploy that changes nginx's or Redis's version, or `compose.yaml`'s settings for
 them, restarts that one: about a second offline for nginx, nothing for Redis.
 
+## CI runner
+
+The checks run on ksx, a home server of ours: GitLab's free minutes ran out in
+December 2026. It is a runner for the whole `nauri` group and takes only jobs tagged
+`ksx`. Building the image and deploying don't have the tag, so the deploy job's AWS
+token never reaches it.
+
+Jobs run in unprivileged containers, two at a time. They can reach the internet and
+their own test databases, but not the machine itself or its network. The runner
+asks GitLab for work, so ksx needs no open port. If checks sit at "pending", see
+whether ksx is on: `sudo gitlab-runner verify` there says if it is connected.
+
 ## Moving over
 
 Signed in to AWS as an administrator, with Terraform 1.11 or later.
