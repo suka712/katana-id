@@ -19,8 +19,8 @@ info:
     The datetime normalization endpoints, an earlier product, are still served
     but no longer developed. Their contract is `normalize/openapi.yaml`.
 servers:
-  - url: https://katana-api.7ybs29zvz0w6c.ap-southeast-1.cs.amazonlightsail.com
-    description: Production, one node. api.katanaid.com will point here.
+  - url: https://api.katanaid.com
+    description: Production
   - url: http://localhost:8080
     description: Local
 tags:
