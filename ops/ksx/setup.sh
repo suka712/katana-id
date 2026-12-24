@@ -3,6 +3,14 @@
 # until the new configuration has passed its checks.
 set -euo pipefail
 NEW=$1 HERE=~/.local/share/katana-monitoring GRAFANA=~/.local/share/retsu-monitoring
+
+for service in katana-prometheus:9092 katana-alertmanager:9094; do
+  if [[ -n $(ss -Hltn "sport = :${service#*:}") ]] && ! systemctl --user is-active -q "${service%:*}"; then
+    echo "Another program has port ${service#*:}. Nothing was changed." >&2
+    exit 1
+  fi
+done
+
 mkdir -p $HERE/{bin,dashboards,prometheus-data,alertmanager-data} ~/.config/systemd/user
 
 fetch() { # name, version, checksum, programs
@@ -39,7 +47,7 @@ else
   echo "No Grafana at $GRAFANA: no dashboard" >&2
 fi
 
-up() { curl -s 'http://127.0.0.1:9091/api/v1/query?query=sum(up)' | grep -o '"[0-9]*"\]' | tr -dc 0-9; }
+up() { curl -s 'http://127.0.0.1:9092/api/v1/query?query=sum(up)' | grep -o '"[0-9]*"\]' | tr -dc 0-9; }
 for _ in $(seq 60); do [[ $(up) == 4 ]] && echo "Watching all four: three replicas and the server itself" && exit; sleep 2; done
 echo "Prometheus runs, but after two minutes sees only $(up) of 4" >&2
 exit 1
