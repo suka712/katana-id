@@ -22,6 +22,8 @@ import sys
 print(open(sys.argv[2]).read().replace("ALERT_EMAIL", sys.argv[1]), end="")
 PY
 cp ops/ksx/{prometheus.yml,katana-prometheus.service,katana-alertmanager.service,grafana-datasource.yaml,setup.sh} \
-  ops/prometheus/alerts.yml ops/grafana/dashboards/katana.json "$TMP/"
+  ops/prometheus/alerts.yml "$TMP/"
+# Others share that Grafana, so the data source has a name of its own there.
+sed 's/"uid": "prometheus"/"uid": "katana-prometheus"/' ops/grafana/dashboards/katana.json > "$TMP/katana.json"
 COPYFILE_DISABLE=1 tar -C "$TMP" -cf - . |
   ssh "$HOST" 'set -e; umask 077; new=$(mktemp -d); trap "rm -rf $new" EXIT; tar -C "$new" -xf -; bash "$new/setup.sh" "$new"'
