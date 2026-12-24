@@ -5,8 +5,7 @@ database is on Neon and isn't managed here, so no `terraform destroy` can reach
 it.
 
 > **Live** at `https://api.katanaid.com` since Dec 24, 2026, and katanaid.com uses
-> it. One step of [moving over](#moving-over) is left: an older version still runs in
-> a Lightsail container, for another $7 a month (6).
+> it. The Lightsail container it replaced is gone.
 
 ```
         api.katanaid.com
@@ -77,7 +76,7 @@ their own test databases, but not the machine itself or its network. The runner
 asks GitLab for work, so ksx needs no open port. If checks sit at "pending", see
 whether ksx is on: `sudo gitlab-runner verify` there says if it is connected.
 
-## Moving over
+## Setting it up
 
 Signed in to AWS as an administrator, with Terraform 1.11 or later.
 
@@ -104,21 +103,11 @@ curl https://api.katanaid.com/health     # the certificate can take a minute
 ```
 
 5. Build the site with `VITE_API_URL=https://api.katanaid.com`.
-6. When nothing calls the old container any more, remove it, which ends its $7:
-   `aws lightsail delete-container-service --service-name katana-api`. Its role
-   `katana-ci-deploy` in IAM can go too.
-
-Both can run at once on the same database. But each has its own signing keys, so
-it refuses the other's tokens and doesn't hear its revocations: move the site and
-the agents together.
 
 **After the first deploy**, check that rate limits see who is calling. Send four
 requests to `/v1/normalize/datetime`, each with a different made-up
 `X-Forwarded-For`: the fourth must be a 429. From another network, the first must
 not be.
-
-**Until then**, the old script still deploys to the container:
-`git show 1c8a7c9:infra/deploy.sh > deploy.sh && bash deploy.sh <full commit SHA>`.
 
 ## Secrets
 
