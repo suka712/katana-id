@@ -173,7 +173,10 @@ rehearsal with only the 240 MB left, and 1 GB of swap (`MEMORY=240m`), lost none
 On the real server, right after the first deploy: the certificate is from Let's
 Encrypt, the fourth of four requests with made-up addresses got its 429, and one
 from another network didn't. 40 health checks from a Mac took 39 ms at the median.
-**Not measured there:** speed under load, and a token's whole life.
+A real token went through its whole life there on Dec 24, 2026: issued, accepted,
+refused to other tools and agents, and after its grant was revoked refused by all
+of 30 checks. The replicas had each heard of the revocation within 25 ms.
+**Not measured there:** speed under load.
 
 ## Kubernetes
 
