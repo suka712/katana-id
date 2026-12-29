@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "kind": "http-verify",
+  "date": "2026-12-29T10:36:15Z",
+  "label": "dev-only",
+  "commit": "e767ddd4a325",
+  "dirty": false,
+  "machine": {
+    "os": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M2",
+    "cores": 8,
+    "memory_gb": 16,
+    "notes": "4 performance + 4 efficiency cores"
+  },
+  "go": "go1.25.5",
+  "command": "katana-bench http -keys /private/tmp/claude-501/s/752546166718/scratchpad/kbmac/keys -url http://127.0.0.1:18090/v1/verify -rate 50000 -warmup 5s -duration 60s -out /Users/khiem/Repos/katana-id-next/bench/results -note verifier: GOGC=1600; load generator on the same Mac, over loopback; plugged in, Low Power Mode on",
+  "http": {
+    "url": "http://127.0.0.1:18090/v1/verify",
+    "target_rate": 50000,
+    "duration": "1m0s",
+    "warmup": "5s",
+    "tokens": 10000,
+    "workers": 256,
+    "sent": 3000000,
+    "ok": 3000000,
+    "failed": 0,
+    "achieved_rate": 49999.30737042818,
+    "latency_us": {
+      "p50": 149,
+      "p90": 215,
+      "p99": 360,
+      "p99_9": 8743,
+      "max": 34175,
+      "mean": 182.31046166666735
+    },
+    "send_lag_us": {
+      "p50": 52,
+      "p90": 92,
+      "p99": 133,
+      "p99_9": 6419,
+      "max": 26943,
+      "mean": 71.24042466666663
+    },
+    "service_us": {
+      "p50": 96,
+      "p90": 146,
+      "p99": 266,
+      "p99_9": 2197,
+      "max": 24655,
+      "mean": 110.59211233333342
+    },
+    "statuses": {
+      "200": 3000000
+    },
+    "histogram": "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",
+    "note": "verifier: GOGC=1600; load generator on the same Mac, over loopback; plugged in, Low Power Mode on"
+  }
+}
