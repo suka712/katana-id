@@ -32,7 +32,15 @@ wall time per check with all cores busy, so 1e9 / ns/op is the machine's through
 The load generator is open loop: it sends at the set rate whatever the server
 does, and measures each request from the moment it was due, not the moment it
 went out. A server that stalls shows up as latency instead of as fewer
-requests (no coordinated omission).
+requests (no coordinated omission). Each result also records the send lag, how
+late the generator itself was: if that is high, the generator or the whole
+machine stalled, not only the server.
+
+HTTP results from before Dec 29, 2026 used an older generator that charged some
+of its own delays to the server: it was up to 1 ms late on an idle Linux
+machine, set up its workers after the clock had started, and used `net/http`'s
+client, which ran out of CPU before the verifier did. Don't compare them with
+later ones.
 
 ## Running
 
@@ -68,6 +76,8 @@ Build the binaries (`go build -o /tmp/kb/ ./cmd/...`) for real runs: `go run`
 works but adds its own compile step to the clock. On one machine the load
 generator and the verifier compete for the same cores, which is one more reason
 Mac runs are `dev-only`. Pass `-note` to record anything unusual about a run.
+Keep a Mac plugged in, open and under one `caffeinate -i` for the whole series,
+not one per run: it can fall asleep in the gap.
 
 ### How the policy test keeps the comparison fair
 
@@ -159,13 +169,25 @@ a warning means "look", not "revert": rerun the job before acting on it.
   used about 40 µs of CPU per request. So the HTTP number mostly measures the
   network stack; the levers are fewer, busier connections or a batch endpoint,
   not the verifier code. Profile with `katana-verifier -pprof 127.0.0.1:6060`.
-- **One Mac can't load-test itself past about 40k req/s.** The verifier and the
-  load generator share its cores, so the 50k to 150k runs are overloaded: the
-  latency there is queueing. The headline HTTP run needs the generator on its
-  own machine.
-- Runs on the Mac swing with whatever else it is doing: the two 20k runs a few
-  minutes apart have p99s of 0.23 ms and 123 ms. Later runs record the send
-  lag separately: a high send lag means the generator itself fell behind.
+- **Verify over HTTP at 20k req/s: p99 0.13 to 0.16 ms, ten runs out of ten**
+  (Dec 29): 60 seconds each, 12M requests, none failed; p50 0.07 to 0.08 ms,
+  p99.9 0.23 to 0.66 ms, worst single request 21 ms. The verifier had its
+  default settings and shared the M2 with the generator, over loopback: no
+  network is included, and after its first use a token is answered from the
+  cache. This replaces the two Dec 18 runs, whose 0.23 ms and 123 ms came from
+  the older generator.
+- **The highest rate under 1 ms isn't settled.** In single 6-second runs on the
+  Mac, p99 stayed under 1 ms up to 70k req/s with default settings and at 90k
+  with `GOGC=1600`, but one run at 80k caught a 60 ms stall of the whole
+  machine. The ten 60-second runs meant to confirm 60k and 80k were voided: the
+  Mac slept through some and was on battery and busy for the rest. None of them
+  kept p99 under 1 ms, so don't quote a rate above 20k yet.
+- **What's left in the verifier's tail is mostly garbage collection** (Dec 29,
+  single 6-second runs on an i5-11300H, verifier on two of its four cores). It
+  keeps about 12 MB alive, so by default Go collects 26 times a second at 60k
+  req/s. `GOGC=1600` took p99 from 1.3 ms to 0.16 ms there, and from 4.2 ms to
+  2.2 ms at 100k, for about 200 MB more memory. It is an environment variable,
+  so a busy verifier can have it today.
 
 - **Policy decisions take 0.17 µs, 56 to 73 times faster than OPA** (Dec 18):
   on the same 21 rules and 10,000 inputs, Katana's engine decided in 167 ns
@@ -202,6 +224,16 @@ a warning means "look", not "revert": rerun the job before acting on it.
 <!-- results:start -->
 | Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
 |---|---|---|---|---|---|---|
+| 2026-12-29 04:32 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.07 ms / **0.14 ms** / 0.66 ms | `96bcdf2b3c44` |
+| 2026-12-29 04:31 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.07 ms / **0.13 ms** / 0.26 ms | `96bcdf2b3c44` |
+| 2026-12-29 04:30 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.07 ms / **0.13 ms** / 0.24 ms | `96bcdf2b3c44` |
+| 2026-12-29 04:29 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.07 ms / **0.13 ms** / 0.23 ms | `96bcdf2b3c44` |
+| 2026-12-29 04:28 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.07 ms / **0.13 ms** / 0.23 ms | `96bcdf2b3c44` |
+| 2026-12-29 04:27 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.07 ms / **0.13 ms** / 0.23 ms | `96bcdf2b3c44` |
+| 2026-12-29 04:26 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.07 ms / **0.13 ms** / 0.23 ms | `96bcdf2b3c44` |
+| 2026-12-29 04:25 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.07 ms / **0.13 ms** / 0.24 ms | `96bcdf2b3c44` |
+| 2026-12-29 04:24 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.07 ms / **0.14 ms** / 0.24 ms | `96bcdf2b3c44` |
+| 2026-12-29 04:22 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.08 ms / **0.16 ms** / 0.32 ms | `96bcdf2b3c44` |
 | 2026-12-18 21:30 | dev-only | Apple M2, 8 cores | Audit ingest alone: a backlog of 15.0M events on NATS, drained into ClickHouse | **737k events/s**, 0 lost, 0 duplicated | – | `92f562c2efba` |
 | 2026-12-18 21:29 | dev-only | Apple M2, 8 cores | Audit ingest: 500k events/s for 1m0s from 4 emitters, through NATS on disk into ClickHouse (lag from Emit to stored) | **30.0M of 30.0M stored**, 0 lost, 0 duplicated; 491k stored/s | 653.05 ms / **1.2 s** / 1.2 s | `92f562c2efba` |
 | 2026-12-18 21:28 | dev-only | Apple M2, 8 cores | Audit ingest: 250k events/s for 10m0s from 4 emitters, through NATS on disk into ClickHouse (lag from Emit to stored) | **150.0M of 150.0M stored**, 0 lost, 0 duplicated; 250k stored/s | 609.25 ms / **1.1 s** / 1.2 s | `cb6d1570baba` |
