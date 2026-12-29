@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "kind": "http-verify",
+  "date": "2026-12-29T04:28:22Z",
+  "label": "dev-only",
+  "commit": "96bcdf2b3c44",
+  "dirty": false,
+  "machine": {
+    "os": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M2",
+    "cores": 8,
+    "memory_gb": 16,
+    "notes": "4 performance + 4 efficiency cores"
+  },
+  "go": "go1.25.5",
+  "command": "katana-bench http -keys /private/tmp/claude-501/s/752546166718/scratchpad/kbmac/keys -url http://127.0.0.1:18090/v1/verify -rate 20000 -warmup 5s -duration 60s -out /Users/khiem/Repos/katana-id-next/bench/results -note verifier: default settings; load generator on the same Mac, over loopback; plugged in, Low Power Mode on, in everyday use",
+  "http": {
+    "url": "http://127.0.0.1:18090/v1/verify",
+    "target_rate": 20000,
+    "duration": "1m0s",
+    "warmup": "5s",
+    "tokens": 10000,
+    "workers": 256,
+    "sent": 1200000,
+    "ok": 1200000,
+    "failed": 0,
+    "achieved_rate": 19999.657839187134,
+    "latency_us": {
+      "p50": 72,
+      "p90": 104,
+      "p99": 132,
+      "p99_9": 234,
+      "max": 622,
+      "mean": 74.68473083333329
+    },
+    "send_lag_us": {
+      "p50": 29,
+      "p90": 56,
+      "p99": 64,
+      "p99_9": 93,
+      "max": 334,
+      "mean": 29.63464083333331
+    },
+    "service_us": {
+      "p50": 42,
+      "p90": 53,
+      "p99": 83,
+      "p99_9": 175,
+      "max": 552,
+      "mean": 44.57790916666667
+    },
+    "statuses": {
+      "200": 1200000
+    },
+    "histogram": "HISTFAAAAmp42iyMUUhbZxTH7/l/X75cs7uodyETd5UhIk4k24JsMIZKGJMxsaEPKlJ8sNJKaX2QNvXBh1RDKpKGolZSkRJiEAmlBAUREQliNVQtwYKtVFJbioQYQkklSLFpifYcOP/zO3B+mmvsB0nCbem82LekMxi7KzV8OD808FJrXxqHukllzuSuWLUEbbmLyasTTvL4yb1MgTj5BuGehm8Frj34jjB7Audn3Hez1CBL5RD5Al8WzgziH5HKYD2N6BH8KUwcYu4NQvtIvsb4Ht6/QPwlMjGsxbC7DWcM41tY2sDiNhKb2InC+xSnm5jdwMw64vMIT+NgCMm39GSecl46vn7aFmia+nf4f3fbyeXYLe8dStyjlUmKTNHUQwo/oAkP7Q/Rc4f/xlpXsnXdPtKUrf/0Z/TX0V/2K0/KAj+FfvSaZtREofv79HcpQ0YeluP6sH5BxHURXZbn+BZ3cz938mP2jh2wIBthYeZiLraAXSzjGVYxDA9SdEpZytEhpekVJShKB7REOzRDIYrQIs1SiBboMT2iIAXISTcHyUmOIF0ZGHB4qPvaKDl62/v7e+zdfT3tvR2XWts7Olu6bM11nfV22z8tzbb6xsY6u81mtdbV/P3bH1atstZSVWuxWCy15r9+rtGqq6sqVHO5Zi4p11TNqKmlJWbFZNSEyaSa1aIiTTEbVaGYDUKWDYoiBC8yqrIQstGgQJZkISDLQgguQUARwgAIgwJIABOCcy4D4LIEng9InEv5FtzAAIkzgEMCzw+94DpI0PH8B0PeoQPLmwryewEkMF4GFIPxM9bjPxSjEBfwO74OAArKwdk=",
+    "note": "verifier: default settings; load generator on the same Mac, over loopback; plugged in, Low Power Mode on, in everyday use"
+  }
+}
