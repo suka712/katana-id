@@ -4,8 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
-	"net/http"
+	"net/url"
 	"runtime"
 	"strconv"
 	"sync"
@@ -22,14 +21,14 @@ import (
 func httpCmd(args []string) error {
 	fs := flag.NewFlagSet("http", flag.ExitOnError)
 	keysDir := fs.String("keys", "bench-keys", "directory made by 'katana-bench keys'")
-	url := fs.String("url", "http://127.0.0.1:8090/v1/verify", "verify endpoint")
+	endpoint := fs.String("url", "http://127.0.0.1:8090/v1/verify", "verify endpoint")
 	issuer := fs.String("issuer", "https://bench.katana.local", "iss to put in the tokens; the verifier must trust it")
 	audience := fs.String("audience", "bench", "audience to put in the tokens and ask for")
 	rate := fs.Int("rate", 10000, "requests per second")
 	duration := fs.Duration("duration", time.Minute, "measured time")
 	warmup := fs.Duration("warmup", 10*time.Second, "time at full rate before measuring")
 	tokens := fs.Int("tokens", 10000, "distinct tokens to send, round-robin")
-	workers := fs.Int("workers", 1024, "requests in flight at most")
+	workers := fs.Int("workers", 256, "requests in flight at most, each on its own connection")
 	label := fs.String("label", "dev-only", `"dev-only", or "headline" on the reference machines`)
 	note := fs.String("note", "", "free text stored with the result, e.g. what else ran on the machine")
 	out := fs.String("out", "", "results directory (default <repo>/bench/results)")
@@ -60,16 +59,14 @@ func httpCmd(args []string) error {
 		auth[i] = "Bearer " + tok
 	}
 
-	client := &http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
-			MaxIdleConns:        *workers,
-			MaxIdleConnsPerHost: *workers,
-			IdleConnTimeout:     time.Minute,
-			DisableCompression:  true,
-		},
+	u, err := url.Parse(*endpoint)
+	if err != nil {
+		return err
 	}
-	g := &generator{client: client, url: *url, audience: *audience, auth: auth}
+	if u.Scheme != "http" || u.Port() == "" {
+		return errors.New("-url must be http://host:port/path")
+	}
+	g := newGenerator(u, *audience, auth)
 
 	if *warmup > 0 {
 		fmt.Printf("warming up for %s at %d req/s\n", *warmup, *rate)
@@ -91,7 +88,7 @@ func httpCmd(args []string) error {
 		statuses[code] = n
 	}
 	res.HTTP = &HTTPStats{
-		URL: *url, TargetRate: *rate, Duration: duration.String(), Warmup: warmup.String(),
+		URL: *endpoint, TargetRate: *rate, Duration: duration.String(), Warmup: warmup.String(),
 		Tokens: *tokens, Workers: *workers,
 		Sent: s.sent, OK: s.ok, Failed: s.sent - s.ok,
 		Achieved:  float64(s.ok) / s.elapsed.Seconds(),
@@ -119,11 +116,17 @@ func httpCmd(args []string) error {
 }
 
 type generator struct {
-	client   *http.Client
-	url      string
-	audience string
-	auth     []string
-	next     atomic.Uint64
+	addr string
+	reqs [][]byte // one per token
+	next atomic.Uint64
+}
+
+func newGenerator(u *url.URL, audience string, auth []string) *generator {
+	g := &generator{addr: u.Host, reqs: make([][]byte, len(auth))}
+	for i, bearer := range auth {
+		g.reqs[i] = wireRequest(u, bearer, audience)
+	}
+	return g
 }
 
 type stats struct {
@@ -150,10 +153,16 @@ func (g *generator) run(rate int, d time.Duration, workers int) stats {
 		go func() {
 			defer wg.Done()
 			s := stats{hist: newHist(), lag: newHist(), svc: newHist(), statuses: map[string]int64{}}
+			w := wire{addr: g.addr}
+			defer w.close()
+			w.connect() // if it fails, the first request says so
 			ready.Done()
 			for due := range jobs {
 				picked := time.Now()
-				code := g.send()
+				code, err := w.do(g.reqs[g.next.Add(1)%uint64(len(g.reqs))])
+				if err != nil {
+					code = "error"
+				}
 				done := time.Now()
 				s.hist.RecordValue(max(done.Sub(due).Microseconds(), 1))
 				s.lag.RecordValue(max(picked.Sub(due).Microseconds(), 1))
@@ -168,7 +177,7 @@ func (g *generator) run(rate int, d time.Duration, workers int) stats {
 		}()
 	}
 
-	// The workers' histograms take half a gigabyte. Making them, and clearing
+	// The workers' histograms take over 100 MB. Making them, and clearing
 	// away the warm-up's, must not hold up the first requests.
 	ready.Wait()
 	runtime.GC()
@@ -201,17 +210,4 @@ func (g *generator) run(rate int, d time.Duration, workers int) stats {
 		}
 	}
 	return all
-}
-
-func (g *generator) send() string {
-	req, _ := http.NewRequest(http.MethodPost, g.url, nil)
-	req.Header.Set("Authorization", g.auth[g.next.Add(1)%uint64(len(g.auth))])
-	req.Header.Set("Katana-Audience", g.audience)
-	res, err := g.client.Do(req)
-	if err != nil {
-		return "error"
-	}
-	io.Copy(io.Discard, res.Body)
-	res.Body.Close()
-	return strconv.Itoa(res.StatusCode)
 }
