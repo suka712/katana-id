@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -142,12 +143,14 @@ func (g *generator) run(rate int, d time.Duration, workers int) stats {
 	total := int64(float64(rate) * d.Seconds())
 	jobs := make(chan time.Time, workers*4)
 	results := make(chan stats, workers)
-	var wg sync.WaitGroup
+	var wg, ready sync.WaitGroup
+	ready.Add(workers)
 	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			s := stats{hist: newHist(), lag: newHist(), svc: newHist(), statuses: map[string]int64{}}
+			ready.Done()
 			for due := range jobs {
 				picked := time.Now()
 				code := g.send()
@@ -165,6 +168,13 @@ func (g *generator) run(rate int, d time.Duration, workers int) stats {
 		}()
 	}
 
+	// The workers' histograms take half a gigabyte. Making them, and clearing
+	// away the warm-up's, must not hold up the first requests.
+	ready.Wait()
+	runtime.GC()
+	sleep, done := steadyPace()
+	defer done()
+
 	start := time.Now()
 	interval := float64(time.Second) / float64(rate)
 	for i := int64(0); i < total; {
@@ -172,7 +182,7 @@ func (g *generator) run(rate int, d time.Duration, workers int) stats {
 		for ; i < due; i++ {
 			jobs <- start.Add(time.Duration(float64(i) * interval))
 		}
-		time.Sleep(50 * time.Microsecond)
+		sleep(50 * time.Microsecond)
 	}
 	close(jobs)
 	wg.Wait()
