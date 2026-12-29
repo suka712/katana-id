@@ -51,9 +51,9 @@ From `server/`:
 go run ./cmd/katana-bench micro
 
 # Verify over HTTP: a throwaway key, a verifier that trusts it, then load
-go run ./cmd/katana-bench keys -dir /tmp/kb
-go run ./cmd/katana-verifier -issuer https://bench.katana.local -jwks /tmp/kb/jwks.json -audience bench &
-go run ./cmd/katana-bench http -keys /tmp/kb -rate 20000 -duration 60s
+go run ./cmd/katana-bench keys -dir /tmp/kb/keys
+go run ./cmd/katana-verifier -issuer https://bench.katana.local -jwks /tmp/kb/keys/jwks.json -audience bench &
+go run ./cmd/katana-bench http -keys /tmp/kb/keys -rate 20000 -duration 60s
 
 # Revocation reach: NATS inside katana-bench, 50 verifier processes, 1,000 revocations at 100/s
 go build -o /tmp/kb/ ./cmd/katana-bench && /tmp/kb/katana-bench revoke -verifiers 50 -revocations 1000 -rate 100
@@ -67,6 +67,10 @@ docker run -d --name katana-clickhouse -p 127.0.0.1:18123:8123 -e CLICKHOUSE_USE
 /tmp/kb/katana-bench audit -clickhouse http://katana:dev@127.0.0.1:18123/katana_bench -rate 500000 -duration 10m
 # How fast the ingester drains a backlog on its own: send first, ingest after
 /tmp/kb/katana-bench audit -clickhouse ... -rate 500000 -duration 30s -ingest-after
+
+# The highest rate that keeps p99 under 1 ms, five runs out of five
+# (needs katana-bench, katana-verifier and keys/ in /tmp/kb)
+python3 ../bench/ladder.py /tmp/kb 60 100:60000,50000,40000,30000 1600:80000,70000,60000,50000
 
 # Rebuild the table below
 go run ./cmd/katana-bench report
@@ -176,12 +180,17 @@ a warning means "look", not "revert": rerun the job before acting on it.
   network is included, and after its first use a token is answered from the
   cache. This replaces the two Dec 18 runs, whose 0.23 ms and 123 ms came from
   the older generator.
-- **The highest rate under 1 ms isn't settled.** In single 6-second runs on the
-  Mac, p99 stayed under 1 ms up to 70k req/s with default settings and at 90k
-  with `GOGC=1600`, but one run at 80k caught a 60 ms stall of the whole
-  machine. The ten 60-second runs meant to confirm 60k and 80k were voided: the
-  Mac slept through some and was on battery and busy for the rest. None of them
-  kept p99 under 1 ms, so don't quote a rate above 20k yet.
+- **On the Mac, 50k req/s is the highest rate that kept p99 under 1 ms five
+  times out of five** (Dec 29, `bench/ladder.py`, 60 seconds a run): p99 0.27
+  to 0.36 ms with `GOGC=1600`, 15M requests, none failed. With default settings
+  it was 30k, at 0.23 to 0.35 ms. Every higher rate failed at least once, and
+  one failure ends a rate: with default settings, 40k passed three times and
+  then hit 280 ms, 50k passed twice and then hit 58 ms. In the worst runs the
+  generator was just as late as the verifier, so the whole Mac was stalling: it
+  was in everyday use, in Low Power Mode. p99.9 went up to 16 ms at 50k and 53
+  ms at 30k, so quote p99 only. Ten earlier runs at 60k and 80k are void: the
+  Mac slept through some and was on battery and busy for the rest (none of them
+  passed either).
 - **What's left in the verifier's tail is mostly garbage collection** (Dec 29,
   single 6-second runs on an i5-11300H, verifier on two of its four cores). It
   keeps about 12 MB alive, so by default Go collects 26 times a second at 60k
@@ -224,6 +233,29 @@ a warning means "look", not "revert": rerun the job before acting on it.
 <!-- results:start -->
 | Date (UTC) | Label | Machine | Test | Result | Latency p50 / p99 / p99.9 | Commit |
 |---|---|---|---|---|---|---|
+| 2026-12-29 10:38 | dev-only | Apple M2, 8 cores | Verify over HTTP at 50k req/s for 1m0s | **50k req/s**, 0 failed | 0.15 ms / **0.29 ms** / 7.70 ms | `e767ddd4a325` |
+| 2026-12-29 10:37 | dev-only | Apple M2, 8 cores | Verify over HTTP at 50k req/s for 1m0s | **50k req/s**, 0 failed | 0.14 ms / **0.27 ms** / 0.39 ms | `e767ddd4a325` |
+| 2026-12-29 10:36 | dev-only | Apple M2, 8 cores | Verify over HTTP at 50k req/s for 1m0s | **50k req/s**, 0 failed | 0.15 ms / **0.36 ms** / 8.74 ms | `e767ddd4a325` |
+| 2026-12-29 10:35 | dev-only | Apple M2, 8 cores | Verify over HTTP at 50k req/s for 1m0s | **50k req/s**, 0 failed | 0.16 ms / **0.31 ms** / 0.51 ms | `e767ddd4a325` |
+| 2026-12-29 10:34 | dev-only | Apple M2, 8 cores | Verify over HTTP at 50k req/s for 1m0s | **50k req/s**, 0 failed | 0.17 ms / **0.36 ms** / 16.09 ms | `e767ddd4a325` |
+| 2026-12-29 10:32 | dev-only | Apple M2, 8 cores | Verify over HTTP at 60k req/s for 1m0s | **60k req/s**, 0 failed | 0.18 ms / **20.43 ms** / 50.56 ms | `e767ddd4a325` |
+| 2026-12-29 10:31 | dev-only | Apple M2, 8 cores | Verify over HTTP at 70k req/s for 1m0s | **70k req/s**, 0 failed | 0.20 ms / **21.05 ms** / 92.35 ms | `e767ddd4a325` |
+| 2026-12-29 10:30 | dev-only | Apple M2, 8 cores | Verify over HTTP at 80k req/s for 1m0s | **80k req/s**, 0 failed | 0.23 ms / **15.42 ms** / 84.22 ms | `e767ddd4a325` |
+| 2026-12-29 10:29 | dev-only | Apple M2, 8 cores | Verify over HTTP at 90k req/s for 1m0s | **90k req/s**, 0 failed | 0.30 ms / **15.33 ms** / 36.77 ms | `e767ddd4a325` |
+| 2026-12-29 10:28 | dev-only | Apple M2, 8 cores | Verify over HTTP at 30k req/s for 1m0s | **30k req/s**, 0 failed | 0.09 ms / **0.34 ms** / 27.63 ms | `e767ddd4a325` |
+| 2026-12-29 10:27 | dev-only | Apple M2, 8 cores | Verify over HTTP at 30k req/s for 1m0s | **30k req/s**, 0 failed | 0.10 ms / **0.28 ms** / 9.46 ms | `e767ddd4a325` |
+| 2026-12-29 10:26 | dev-only | Apple M2, 8 cores | Verify over HTTP at 30k req/s for 1m0s | **30k req/s**, 0 failed | 0.09 ms / **0.31 ms** / 36.96 ms | `e767ddd4a325` |
+| 2026-12-29 10:25 | dev-only | Apple M2, 8 cores | Verify over HTTP at 30k req/s for 1m0s | **30k req/s**, 0 failed | 0.09 ms / **0.35 ms** / 33.63 ms | `e767ddd4a325` |
+| 2026-12-29 10:24 | dev-only | Apple M2, 8 cores | Verify over HTTP at 30k req/s for 1m0s | **30k req/s**, 0 failed | 0.10 ms / **0.23 ms** / 52.51 ms | `e767ddd4a325` |
+| 2026-12-29 10:23 | dev-only | Apple M2, 8 cores | Verify over HTTP at 40k req/s for 1m0s | **40k req/s**, 0 failed | 0.15 ms / **280.32 ms** / 475.13 ms | `e767ddd4a325` |
+| 2026-12-29 10:22 | dev-only | Apple M2, 8 cores | Verify over HTTP at 40k req/s for 1m0s | **40k req/s**, 0 failed | 0.11 ms / **0.26 ms** / 12.76 ms | `e767ddd4a325` |
+| 2026-12-29 10:20 | dev-only | Apple M2, 8 cores | Verify over HTTP at 40k req/s for 1m0s | **40k req/s**, 0 failed | 0.11 ms / **0.24 ms** / 0.54 ms | `e767ddd4a325` |
+| 2026-12-29 10:19 | dev-only | Apple M2, 8 cores | Verify over HTTP at 40k req/s for 1m0s | **40k req/s**, 0 failed | 0.12 ms / **0.33 ms** / 28.35 ms | `e767ddd4a325` |
+| 2026-12-29 10:18 | dev-only | Apple M2, 8 cores | Verify over HTTP at 50k req/s for 1m0s | **50k req/s**, 0 failed | 0.20 ms / **58.11 ms** / 99.58 ms | `e767ddd4a325` |
+| 2026-12-29 10:17 | dev-only | Apple M2, 8 cores | Verify over HTTP at 50k req/s for 1m0s | **50k req/s**, 0 failed | 0.15 ms / **0.71 ms** / 6.83 ms | `e767ddd4a325` |
+| 2026-12-29 10:16 | dev-only | Apple M2, 8 cores | Verify over HTTP at 50k req/s for 1m0s | **50k req/s**, 0 failed | 0.10 ms / **0.35 ms** / 6.87 ms | `e767ddd4a325` |
+| 2026-12-29 10:15 | dev-only | Apple M2, 8 cores | Verify over HTTP at 60k req/s for 1m0s | **60k req/s**, 0 failed | 0.12 ms / **4.71 ms** / 20.64 ms | `e767ddd4a325` |
+| 2026-12-29 10:12 | dev-only | Apple M2, 8 cores | Verify over HTTP at 70k req/s for 1m0s | **70k req/s**, 0 failed | 0.13 ms / **2.09 ms** / 17.89 ms | `e767ddd4a325` |
 | 2026-12-29 04:32 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.07 ms / **0.14 ms** / 0.66 ms | `96bcdf2b3c44` |
 | 2026-12-29 04:31 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.07 ms / **0.13 ms** / 0.26 ms | `96bcdf2b3c44` |
 | 2026-12-29 04:30 | dev-only | Apple M2, 8 cores | Verify over HTTP at 20k req/s for 1m0s | **20k req/s**, 0 failed | 0.07 ms / **0.13 ms** / 0.24 ms | `96bcdf2b3c44` |
