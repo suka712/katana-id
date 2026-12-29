@@ -68,6 +68,9 @@ func reportCmd(args []string) error {
 			mach = r.Machine.Instance + " " + r.Machine.Region
 		}
 		mach = fmt.Sprintf("%s, %d cores", mach, r.Machine.Cores)
+		if r.Machine.Threads > 0 {
+			mach += fmt.Sprintf(", %d threads", r.Machine.Threads)
+		}
 		commit := r.Commit
 		if r.Dirty {
 			commit += " (modified)"

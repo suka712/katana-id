@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,6 +44,7 @@ type Machine struct {
 	Arch     string  `json:"arch"`
 	CPU      string  `json:"cpu"`
 	Cores    int     `json:"cores"`
+	Threads  int     `json:"threads,omitempty"` // when cores run more than one each
 	MemoryGB float64 `json:"memory_gb,omitempty"`
 	Instance string  `json:"instance,omitempty"` // cloud instance type, for headline runs
 	Region   string  `json:"region,omitempty"`
@@ -129,15 +131,46 @@ func machine() Machine {
 		}
 	case "linux":
 		if data, err := os.ReadFile("/proc/cpuinfo"); err == nil {
-			for line := range strings.Lines(string(data)) {
-				if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == "model name" {
-					m.CPU = strings.TrimSpace(v)
-					break
-				}
+			m.readCPUInfo(string(data))
+		}
+		if data, err := os.ReadFile("/proc/meminfo"); err == nil {
+			var kb float64
+			if _, err := fmt.Sscanf(string(data), "MemTotal: %f kB", &kb); err == nil {
+				m.MemoryGB = math.Round(kb/(1<<20)*10) / 10
 			}
 		}
 	}
 	return m
+}
+
+// readCPUInfo takes the CPU from /proc/cpuinfo, which lists the whole machine;
+// runtime.NumCPU counts only the threads this process may use, so a load
+// generator pinned to half a machine would halve it. Where the file doesn't
+// say which core a thread is on (arm64), Cores stays as it was.
+func (m *Machine) readCPUInfo(info string) {
+	cores := map[string]bool{}
+	threads, socket := 0, ""
+	for line := range strings.Lines(info) {
+		k, v, _ := strings.Cut(line, ":")
+		v = strings.TrimSpace(v)
+		switch strings.TrimSpace(k) {
+		case "processor":
+			threads++
+		case "model name":
+			m.CPU = v
+		case "physical id":
+			socket = v
+		case "core id":
+			cores[socket+"/"+v] = true
+		}
+	}
+	if len(cores) == 0 {
+		return
+	}
+	m.Cores = len(cores)
+	if threads > len(cores) {
+		m.Threads = threads
+	}
 }
 
 // RepoRoot is the top of the katana-id checkout.
